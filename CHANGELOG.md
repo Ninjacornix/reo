@@ -1,6 +1,28 @@
 # Changelog
 
-## Unreleased
+## v1.0.21-rc1 prerelease - 2026-11-18
+
+- Add a modern camera for both games (Controls > Modern camera): an over-the-shoulder third-person view and a first-person view (L3 or Z switches), mouse look and right-stick look, camera-relative movement, aiming from where the camera looks with a crosshair, a camera shoulder setting (right or left) and smooth 60 fps camera motion. The camera stays inside rooms (walls, floor and ceiling). The original fixed cameras remain the default.
+- Start at the main menu (Launcher settings, on by default): the boot logo and notice screens are skipped in the game itself, after the memory card loads; nothing runs hidden or sped up.
+- Network Game goes straight to the server list (File #1) or the area list (File #2) in about 10 seconds instead of about 40. The original connection, sign-in and network file steps still run behind a loading screen that shows what is happening; only their on-screen waiting is shortened.
+- Remove HDD INSTALL from both games' main menus; there is no PS2 hard drive on PC.
+- Remove the launcher's co-op lobby automation; the in-game Network Game opens the lobby directly.
+- Replace the player's analog movement control with a native implementation (File #1).
+- Game build kits change, so existing installations rebuild after updating.
+
+## v1.0.21-rc0 prerelease - 2026-11-12
+
+- Add On, Off and Adaptive vertical sync in Graphics for both games (#85). Default to On and preserve the original game clock. Game build kits must be regenerated so existing installations rebuild with the new display controls.
+- Unlock the 25 hidden File #3 NPCs (including HUNK and HUNK:B) in File #2 solo play via a standalone **Unlock File #3 characters** cheat toggle and solo **Unlock everything** (#91, #71).
+- Fix File #1 **Unlock everything** character and costume bitmasks to include File #3 characters, exclude the 14 blank slots and grant only valid costume variants (#73).
+- Stop paused music from continuing to play under FMVs and cutscenes, such as the File #1 **Decisions, Decisions** opening (#72).
+- Fix joining File #2 co-op sessions from the launcher when the host has no randomizer enabled (#94).
+- Migrate legacy hosted-server SQLite databases (`sort_key` and account recovery fields) automatically before startup, preserving accounts and rebuilding fastest-clear rankings (#84).
+- Use a separate regular `compiler` cache directory when the managed `toolchains` folder is a symbolic link or junction (#93).
+- Keep the GPU movie decoding checkbox enabled across all probe results and honor explicit CPU/GPU selections while preserving safe CPU defaults (#85).
+- Surface actionable OpenGL 3.3, GPU movie decoder and graphics backend failure details in the launcher after game exit (#90).
+
+## v1.0.20 - 2026-11-04
 
 - Fix File #1 freezes of up to half a second while the game reads from the disc image. Disc reads now complete in the background, as the PS2's CD hardware does, instead of stopping every game thread until the host read finishes. `REO_CD_ASYNC=0` restores the previous synchronous reads. Add an optional developer timing log for audio, disc and movie service stalls.
 - Fix joining a host through its advertised public address (#64).

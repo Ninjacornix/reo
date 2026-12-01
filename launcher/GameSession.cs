@@ -13,9 +13,13 @@ public sealed class GameSession {
     public string? NetworkStatus { get; private set; }
     volatile string? graphicsStatus;
     public string? GraphicsStatus => graphicsStatus;
+    Task<string?> graphicsExitDiagnostic = Task.FromResult<string?>(null);
     TaskCompletionSource graphicsReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task WaitForGraphicsReadyAsync(TimeSpan timeout) => graphicsReady.Task.WaitAsync(timeout);
     public string? MovieStatus { get; private set; }
+    public SlowdownSession? Performance { get; private set; }
+    SlowdownStatus? performanceError;
+    public SlowdownStatus? PerformanceStatus => Performance?.Status ?? performanceError;
     internal string? AudioMapName { get; set; }
     internal string? SubtitleMapName { get; set; }
     public string? RandomizerSeedSummary { get; private set; }
@@ -36,13 +40,14 @@ public sealed class GameSession {
                              string? diagnosticRoute = null,
                              IProgress<ImportProgress>? importProgress = null,
                              CancellationToken cancel = default,
-                             LobbyAutomation.Options? lobby = null,
                              uint? diagnosticSeed = null, bool diagnosticColdCache = false,
                              string? accountHome = null, string? workingDirectory = null) {
         if (Running)
             throw new InvalidOperationException("The launcher already has a game session running.");
         var graphics = GraphicsOptions.From(settings);
         OriginalAssets = null;
+        Performance = null;
+        performanceError = null;
         var selectedAssetPaks = AssetPaks.Selected(settings);
         var onlineEnvironment = OnlineOptions.LaunchEnvironment(settings);
         if (diagnosticColdCache && diagnosticRoute == null)
@@ -173,6 +178,12 @@ public sealed class GameSession {
         if (File.Exists(stringPlan)) Set("REO_EXECUTABLE_STRINGS", stringPlan);
         Set("REO_AUDIO_LEVELS", AudioLevels.From(settings).LaunchValue);
         Set("REO_SUBTITLES", settings.ShowSubtitles ? "1" : "0");
+        // Modern camera: File #1 and File #2 builds that contain the native camera.
+        bool modernCamera = selectedGame.Id is "file1" or "file2" && settings.ModernCamera.Enabled && ModernCamera.Supported(image);
+        if (modernCamera)
+            foreach (var (name, value) in ModernCamera.Environment(settings.ModernCamera))
+                Set(name, value);
+        controller.AnalogKeyboardMovement = modernCamera;
         if (SubtitleMapName != null) Set("REO_SUBTITLE_MAP", SubtitleMapName);
         if (!string.IsNullOrWhiteSpace(settings.AudioOutputId)) Set("REO_AUDIO_DEVICE", settings.AudioOutputId);
         if (AudioMapName != null) Set("REO_AUDIO_MAP", AudioMapName);
@@ -186,6 +197,10 @@ public sealed class GameSession {
         }
         foreach (var pair in onlineEnvironment)
             Set(pair.Key, pair.Value);
+        // Network Game goes straight to the server list: the automatic sign-in runs behind
+        // a black "connecting" screen (REO_COOP_FAST_NETWORK, reo_hw_bridge.cpp).
+        if (settings.SkipIntro && onlineEnvironment.ContainsKey("REO_COOP_AUTO_ACCOUNT"))
+            Set("REO_COOP_FAST_NETWORK", "1");
         if (onlineEnvironment.Count > 0)
             Set("REO_NETCODE_METRICS_FILE", Path.Combine(Logs!, "network-metrics.jsonl"));
         // Developer recordings come first so diagnostic routes below keep their own settings.
@@ -193,16 +208,6 @@ public sealed class GameSession {
             Set(pair.Key, pair.Value);
         if (start.Environment.ContainsKey("REO_COOP_TRACE_FILE"))
             NetworkTrace.Start(Logs!);
-        string? keyboardQueue = null;
-        if (lobby != null && automaticAccount && diagnosticRoute == null) {
-            // Title -> Network -> automatic sign-in uses the native route; the launcher then steers
-            // the lobby. Pad input from the launcher map also applies while the game is unfocused.
-            Set("REO_TEST_ROUTE", "network-auto");
-            Set("REO_COOP_TEST_INPUT", "1");
-            keyboardQueue = Path.Combine(Logs, "keyboard.bin");
-            LobbyAutomation.CreateKeyboardQueue(keyboardQueue);
-            Set("REO_COOP_KEYBOARD_FILE", keyboardQueue);
-        }
         string cheatFile = Cheats.Export(settings, Logs, selectedMods);
         Mods.SaveSession(selectedMods, Logs);
         var weaponShuffle = selectedMods.SingleOrDefault(m => m.WeaponShuffle != null)?.WeaponShuffle;
@@ -264,6 +269,9 @@ public sealed class GameSession {
         Set("REO_VIF1_GPU_RESIDENT", "0");
         foreach (var pair in graphics.Environment)
             Set(pair.Key, pair.Value);
+        // Diagnostic routes drive the original menus themselves.
+        foreach (var pair in IntroSkip.Environment(selectedGame.Id, settings.SkipIntro && diagnosticRoute == null))
+            Set(pair.Key, pair.Value);
         if (diagnosticRoute != null) {
             Set("REO_FRAME_PACING_FILE", Path.Combine(Logs, "frames.csv"));
             Set("REO_VIF_KICK_TIMING_AT", "0");
@@ -299,10 +307,9 @@ public sealed class GameSession {
             Set("REO_TEST_ENEMY_PROBE", "1");
         }
         if (diagnosticRoute == "gameplay-enemy-combat") Set("REO_TEST_WORLD_TARGET", "8180,13340,30");
-        // GPU movies when the rendering GPU has a hardware MPEG-2 decoder and the player left them
-        // on in Graphics; otherwise the original CPU decoder.
+        // Keep the existing CPU/GPU default unless the player explicitly chooses otherwise.
         MovieDecoderChoice movies = await MovieDecoder.Choose(cancel);
-        bool gpuMovies = movies.Gpu && graphics.GpuMovies;
+        bool gpuMovies = movies.UseGpu(graphics.GpuMovies, graphics.GpuMoviesChoice);
         MovieStatus = gpuMovies   ? "Movies: graphics card"
                       : movies.Gpu ? "Movies: processor (chosen in Graphics)"
                                    : "Movies: processor (" + movies.Reason + ")";
@@ -331,6 +338,11 @@ public sealed class GameSession {
         var stdout = new StreamWriter(Path.Combine(Logs, "stdout.log")) { AutoFlush = true };
         var stderr = new StreamWriter(Path.Combine(Logs, "stderr.log")) { AutoFlush = true };
         AutomaticAccount? account = null;
+        SlowdownSession? recording = null;
+        if (settings.Developer.RecordSlowdowns) {
+            try { Performance = recording = new SlowdownSession(Logs, start, settings.Developer.StrictSlowdowns); }
+            catch (Exception error) { performanceError = new("unavailable", "Performance diagnostics error: " + error.Message); }
+        }
         Process = new Process { StartInfo = start };
         if (settings.ResolvedCoopMode == "host") HostRandomizerConfiguration = randomizerConfiguration;
         try {
@@ -348,19 +360,14 @@ public sealed class GameSession {
             if (!Process.Start())
                 throw new IOException("Windows could not start the game.");
         } catch {
+            recording?.Dispose();
             account?.Dispose();
             cardLease.Dispose();
             stdout.Dispose();
             stderr.Dispose();
             throw;
         }
-        LobbyAutomation? automation = null;
-        if (keyboardQueue != null) {
-            automation = new LobbyAutomation(Process, discElf, controller, keyboardQueue, lobby!,
-                                             text => NetworkStatus = text);
-            _ = automation.Run();
-        }
-        _ = RecordExit(Process, Logs, cardLease, account, automation);
+        _ = RecordExit(Process, Logs, cardLease, account, recording);
         if (randomizerConfiguration != null && settings.ResolvedCoopMode == "join")
             _ = WatchRandomizerSession(Process,Logs,settings.CoopHost,randomizerConfiguration);
         controller.GameProcessId = Process.Id;
@@ -373,10 +380,14 @@ public sealed class GameSession {
             _ = Task.Run(() => ControllerHealth.Run(lightProcess, discElf, controller, lightLogs));
         if (OperatingSystem.IsWindows()) _ = Task.Run(() => ControllerRumble.Trace(lightProcess, controller, lightLogs));
         _ = Pump(Process.StandardOutput, stdout);
-        _ = Pump(Process.StandardError, stderr, line => {
-            ObserveGraphicsLine(line);
-            account?.Observe(line);
-        });
+        graphicsExitDiagnostic = ObserveStandardError(Process.StandardError, stderr, account);
+        if (recording != null) {
+            var recordedProcess = Process;
+            _ = Task.Run(() => {
+                try { recording.Start(recordedProcess, image, hash, selectedGame.Id); }
+                catch (Exception error) { recording.Failed(error); }
+            });
+        }
         await File.WriteAllTextAsync(
             Path.Combine(Logs, "launch.json"),
             JsonSerializer.Serialize(
@@ -394,7 +405,7 @@ public sealed class GameSession {
                       server = onlineEnvironment.GetValueOrDefault("REO_COOP_HOST"),
                       accountUsername = onlineEnvironment.GetValueOrDefault("REO_COOP_USERNAME"),
                       networkProfileMarker,
-                      automaticLobby = keyboardQueue != null,
+                      fastNetwork = start.Environment.ContainsKey("REO_COOP_FAST_NETWORK"),
                       inputDevice = controller.SelectedDevice.Name,
                       fullscreen = graphics.Fullscreen,
                       graphicsEnvironment = graphics.Environment,
@@ -419,6 +430,7 @@ public sealed class GameSession {
                       movieDecoder = gpuMovies ? "gpu" : "cpu",
                       gpuMoviesAvailable = movies.Gpu,
                       gpuMoviesSetting = graphics.GpuMovies,
+                      gpuMoviesUserChoice = graphics.GpuMoviesChoice,
                       movieDecoderGpu = movies.GpuName,
                       movieDecoderReason = movies.Reason },
                 new JsonSerializerOptions { WriteIndented = true }));
@@ -446,16 +458,16 @@ public sealed class GameSession {
         }
     }
     async Task RecordExit(Process process, string logs, FileStream cardLease,
-                          AutomaticAccount? account, LobbyAutomation? automation) {
+                          AutomaticAccount? account, SlowdownSession? recording = null) {
         try {
             await process.WaitForExitAsync();
         } finally {
-            automation?.Dispose();
             account?.Dispose();
             NetworkStatus = randomizerStopReason;
             graphicsStatus = null;
             graphicsReady.TrySetCanceled();
             cardLease.Dispose();
+            recording?.Dispose();
         }
         await Task.Run(() => NetworkTrace.Finish(logs));
         await File.WriteAllTextAsync(Path.Combine(logs, "exit.json"), JsonSerializer.Serialize(new {
@@ -489,6 +501,7 @@ public sealed class GameSession {
     }
     internal const string EscapeCheatCapability = "[CHEATS-ESCAPE-1] active countdown frozen";
     internal const string OnlineUnlockCapability = "[CHEATS-ONLINE-UNLOCK-1] progression";
+    internal const string File3CheatCapability = "[CHEATS-FILE3-NPCS-1] hidden characters";
     internal static void VerifyCheatCompatibility(string image, string gameId, IEnumerable<string> manifest, bool online = false) {
         var lines = manifest.ToHashSet(StringComparer.Ordinal);
         if (gameId == "file2" && !HasMarker(image, "[CHEATS-FILE2-1] health infection ammo data"))
@@ -497,6 +510,10 @@ public sealed class GameSession {
             throw new IOException("Unlock everything needs the updated game build. Rebuild or update the game.");
         if (online && lines.Contains("builtin unlock") && !HasMarker(image, OnlineUnlockCapability))
             throw new IOException("Online Unlock everything needs the updated game build. Rebuild or update the selected game in Game files.");
+        if (lines.Contains("builtin file3") && (gameId != "file2" || online))
+            throw new IOException("Unlock File #3 characters requires File #2 in Play alone.");
+        if (lines.Contains("builtin file3") && !HasMarker(image, File3CheatCapability))
+            throw new IOException("Unlock File #3 characters needs the updated game build. Rebuild or update the game.");
         if (lines.Contains("builtin points") && !HasMarker(image, PointsCheatCapability))
             throw new IOException("Max results points needs the updated game build. Rebuild or update the game.");
         if (lines.Contains("builtin escape") && !HasMarker(image, EscapeCheatCapability))
@@ -513,7 +530,7 @@ public sealed class GameSession {
     internal static bool SupportsEnemySpawnRandomizer(string image) =>
         HasMarker(image, "[MOD-ENEMY-SPAWN-1] installed seed=%u") &&
         HasMarker(image, RandomizerSession.Capability) && HasMarker(image, "[MOD-ENEMY-ASSETS-1]");
-    static bool HasMarker(string image, string value) {
+    internal static bool HasMarker(string image, string value) {
         byte[] marker = System.Text.Encoding.ASCII.GetBytes(value);
         byte[] buffer = new byte[1024 * 1024 + marker.Length];
         using var source = File.OpenRead(image);
@@ -543,6 +560,47 @@ public sealed class GameSession {
             int.TryParse(counts[1], out int total) && total > 0 && done >= 0 && done <= total)
             graphicsStatus = $"Preparing graphics · {(long)done * 100 / total}%";
     }
+    async Task<string?> ObserveStandardError(StreamReader input, StreamWriter output, AutomaticAccount? account) {
+        string? diagnostic = null;
+        await Pump(input, output, line => {
+            ObserveGraphicsLine(line);
+            diagnostic ??= GraphicsExitDiagnostic(line);
+            account?.Observe(line);
+        }).ConfigureAwait(false);
+        return diagnostic;
+    }
+
+    internal async Task<string> ExitStatusAsync(int exitCode) {
+        string? diagnostic = null;
+        try {
+            // The process can exit before the final line of stderr reaches the launcher.
+            diagnostic = await graphicsExitDiagnostic.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+        } catch (Exception error) when (error is IOException or TimeoutException) {
+            // A pipe or log failure must not hide the process exit itself.
+        }
+        return randomizerStopReason ?? diagnostic ?? (exitCode == 0
+            ? "The game has closed. Your session logs have been saved."
+            : $"The game closed unexpectedly (exit code {exitCode}). Open Log for details.");
+    }
+
+    internal static string? GraphicsExitDiagnostic(string line) {
+        if (line.StartsWith("[BOOT] OpenGL 3.3 is unavailable;", StringComparison.Ordinal))
+            return "OpenGL 3.3 is unavailable · Install the graphics driver for your GPU and try again. Open Log for details.";
+
+        bool backendFailure = line.StartsWith("[run] graphics backend failure: ", StringComparison.Ordinal);
+        if (backendFailure || line.StartsWith("[GPU-MOVIE] failure boundary=", StringComparison.Ordinal) ||
+            line.StartsWith("[CRASH]", StringComparison.Ordinal)) {
+            if (line.Contains("Create same-adapter native MPEG decoder", StringComparison.Ordinal) ||
+                line.Contains("No hardware MPEG decoder on actual GS adapter LUID", StringComparison.Ordinal) ||
+                line.Contains("Requested native movie has no actual GS owner service", StringComparison.Ordinal))
+                return "GPU movie decoding failed · In Graphics, turn off Decode movies on the graphics card and try again. Open Log for details.";
+        }
+        if (backendFailure && (line.Contains("Native DXGI swapchain unavailable", StringComparison.Ordinal) ||
+                               line.Contains("Win32 Vulkan swapchain", StringComparison.Ordinal)))
+            return "The game graphics backend failed to create a presentation swapchain · Update your GPU driver or rebuild the game in Game files. Open Log for details.";
+        return backendFailure ? "The game graphics backend failed · Open Log for the graphics error." : null;
+    }
+
     internal static async Task Pump(StreamReader input, StreamWriter output,
                                     Action<string>? observe = null) {
         using (output) {

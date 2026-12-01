@@ -17,7 +17,19 @@ public sealed partial class Settings {
     [System.Text.Json.Serialization.JsonIgnore]
     public string ResolvedLauncherFont => LauncherFont is "segoe-ui" or "tahoma" ? LauncherFont : "outbreak";
     public bool Fullscreen { get; set; }
+    public string VSync { get; set; } = "on";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ResolvedVSync => VSync is "off" or "adaptive" ? VSync : "on";
+    // FPS cap: 30 (original), 60, 120, 150 or 0 = unlimited. 60 and above run the game logic at
+    // up to 60 updates/s (engine frame step, offline only); above 60 the renderer adds
+    // camera-smoothed frames between updates. Null in settings from older launchers.
+    public static readonly int[] FpsCaps = { 30, 60, 120, 150, 0 };
+    public int? FpsCap { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int ResolvedFpsCap => FpsCap is int cap && Array.IndexOf(FpsCaps, cap) >= 0 ? cap : GameRate60 ? 60 : 30;
     public bool PerformanceOverlay { get; set; }
+    // Start at the main menu: skip the boot logos and title prompt (IntroSkip.cs).
+    public bool SkipIntro { get; set; } = true;
     public string AspectRatio { get; set; } = "4:3";
     // Widen the game camera to the selected ratio instead of stretching the 4:3 view.
     public bool WidescreenCamera { get; set; }
@@ -30,8 +42,12 @@ public sealed partial class Settings {
     public string ResolvedFit => ScreenFit is "stretch" or "center" or "fill" ? ScreenFit : "fit";
     public bool LinearFilter { get; set; } = true;
     public bool AsyncVif { get; set; } = true;
-    // Used only when the movie decoder check finds a compatible GPU.
+    // Earlier "60 FPS gameplay" checkbox; read only to carry its choice into FpsCap.
+    public bool GameRate60 { get; set; }
+    // Legacy preference: true follows the probe, false preserves CPU decoding.
     public bool GpuMovies { get; set; } = true;
+    // Set only by an explicit checkbox change. Null preserves the legacy default.
+    public bool? GpuMoviesChoice { get; set; }
     public bool HostServer { get; set; }
     public string HostAddress { get; set; } = "";
     public bool AutoForward { get; set; }
@@ -39,7 +55,6 @@ public sealed partial class Settings {
     public string AccountUsername { get; set; } = "";
     // "offline", "host" or "join"; null in settings saved by older launchers.
     public string? CoopMode { get; set; }
-    public bool AutoLobby { get; set; } = true;
     DeveloperOptions developer = new();
     public DeveloperOptions Developer { get => developer; set => developer = value ?? new(); }
     public string JoinHostName { get; set; } = "";
@@ -81,6 +96,9 @@ public sealed partial class Settings {
     public PadProfile PlayStation { get; set; } = new();
     public PadProfile Xbox { get; set; } = new();
     public Dictionary<string, int> Keyboard { get; set; } = InputMapping.KeyboardDefaults();
+    ModernCameraOptions modernCamera = new();
+    // Third-person camera (File #1 native camera builds); see ModernCamera.cs.
+    public ModernCameraOptions ModernCamera { get => modernCamera; set => modernCamera = value ?? new(); }
     public static Settings Load(string root) {
         Settings settings;
         try {
@@ -106,6 +124,7 @@ public sealed partial class Settings {
         settings.Gamma =
             double.IsFinite(settings.Gamma) ? Math.Clamp(settings.Gamma, 0.5, 2.0) : 1.0;
         settings.DeadZone = Math.Clamp(settings.DeadZone, 0, 30);
+        settings.ModernCamera = settings.ModernCamera.Clamped();
         if (!settings.DualSense && settings.InputDeviceId.Length == 0)
             settings.InputDeviceId = "keyboard";
         settings.EnabledCheats ??= new();
@@ -113,10 +132,6 @@ public sealed partial class Settings {
         settings.EnabledAssetPaks ??= new();
         settings.CoopHost ??= "";
         settings.AccountUsername ??= "";
-        settings.RoomName ??= "";
-        settings.JoinRoomName ??= "";
-        settings.RoomMaxPlayers = Math.Clamp(settings.RoomMaxPlayers, 2, 4);
-        if (!new[] { 3, 5, 10, 15, 30 }.Contains(settings.RoomWaitMinutes)) settings.RoomWaitMinutes = 5;
         settings.JoinHostName ??= "";
         if (HostNetworking.PortError(settings.SignupPort, settings.GamePort) != null) {
             settings.SignupPort = HostNetworking.SignupPort;
