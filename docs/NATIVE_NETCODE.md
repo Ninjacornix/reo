@@ -63,6 +63,19 @@ Remote players walked unevenly on the other screen (also in the original build):
   walk bearing from a zero vector, and in some directions the player walked
   backward (substate 9) while moving forward.
 
+Remote aiming: the other screen showed single shots but never a raised weapon.
+- The sender's state-record filter `6651F0` drops raising (2.0/2.1) and lowering
+  (2.7); only shots and other weapon steps (2.2, 2.8, ...) were sent.
+- A remote player's action handlers never run online (`66B500` skips them); only
+  its motion steps run (`678130`, action 2 in the `712C10` table). After a shot,
+  reload or empty click those steps return the local player and NPCs to the aim
+  loop (2.1) but lower a remote player's weapon (2.7), since nothing says the
+  shooter still aims.
+- Now the sender also sends raising and lowering, so older builds see both too.
+  While a remote player's last state record says action 2 other than 2.7, a motion
+  step that lowers its weapon returns it to the aim loop instead (2.1.0.0, then
+  `667370`), as for the local player.
+
 The guest owner feeds the original actor correction record and retains its
 animation/collision gates. Original full actor packets keep their non-motion
 actions; only verified position/yaw fields are temporarily adapted to the fresh
