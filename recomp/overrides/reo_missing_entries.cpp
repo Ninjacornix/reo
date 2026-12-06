@@ -9,6 +9,7 @@
 #include "../../network/native/ee_count_clock.h"
 #include "../../network/native/automatic_account.h"
 #include "../../network/native/game_netcode.h"
+#include "../../network/native/enemy_sync.h"
 #include <algorithm>
 #include <array>
 #include <cstdarg>
@@ -88,6 +89,11 @@ void sub_001C6C10_0x1c6c10(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_006647F0_0x6647f0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_0067ED50_0x67ed50(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001AFDD0_0x1afdd0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001B0240_0x1b0240(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_006BBBA0_0x6bbba0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_0065E4A0_0x65e4a0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_0063ACA0_0x63aca0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_0063ABB0_0x63abb0(uint8_t*, R5900Context*, PS2Runtime*);
 void o8_008106D0_0x8106d0(uint8_t*, R5900Context*, PS2Runtime*);
 
 namespace reo_fast_room_load { void install(PS2Runtime& runtime); } // reo_fast_room_load.cpp
@@ -205,6 +211,47 @@ void nativeEventSend(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
         reo_network::native::eventReliability(rdram,reo_network::native::File1,GPR_U32(ctx,4),GPR_U32(ctx,5),GPR_U32(ctx,7));
     if(mode!=GPR_U32(ctx,7)) SET_GPR_U32(ctx,7,mode);
     sub_001AFDD0_0x1afdd0(rdram,ctx,runtime);
+}
+
+// Owner-authoritative enemy replication (network/native/enemy_sync.h).
+// 6BBBA0 walks the scenario actor list once per update: node+14 class tick, then
+// 65E4A0 displacement integration. 63ACA0 decodes inbound group-8 enemy records.
+void nativeEnemyUpdate(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
+    const uint32_t returnPc=GPR_U32(ctx,31);
+    reo_network::native::enemyUpdateBegin(rdram,ctx,runtime,false);
+    o2_006BBBA0_0x6bbba0(rdram,ctx,runtime);
+    if(ctx->pc==returnPc) reo_network::native::enemyUpdateEnd(rdram,false);
+}
+void nativeEnemyIntegrate(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
+    const uint32_t actor=GPR_U32(ctx,4), returnPc=GPR_U32(ctx,31);
+    reo_network::native::enemyIntegrate(rdram,actor,false);
+    o2_0065E4A0_0x65e4a0(rdram,ctx,runtime);
+    if(ctx->pc==returnPc) reo_network::native::enemyIntegrated(rdram,actor,false);
+}
+// 1B0240 first room owner: a room this machine took over (nobody simulated it)
+// reports the local slot, so the original owner-gated AI runs here.
+void nativeRoomOwner(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
+    int32_t owner;
+    if(reo_network::native::enemyRoomOwnerOverride(rdram,GPR_U32(ctx,4),owner,false)) {
+        SET_GPR_S32(ctx,2,owner);
+        ctx->pc=GPR_U32(ctx,31);
+        return;
+    }
+    sub_001B0240_0x1b0240(rdram,ctx,runtime);
+}
+void nativeEnemyPublish(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
+    if(reo_network::native::enemySuppressPublish(rdram,GPR_U32(ctx,4),false)) {
+        SET_GPR_U32(ctx,2,0);
+        ctx->pc=GPR_U32(ctx,31);
+        return;
+    }
+    o2_0063ABB0_0x63abb0(rdram,ctx,runtime);
+}
+void nativeEnemyReceive(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
+    const uint32_t returnPc=GPR_U32(ctx,31);
+    reo_network::native::EnemyReceiveGuard guard(rdram,GPR_U32(ctx,5),false);
+    o2_0063ACA0_0x63aca0(rdram,ctx,runtime);
+    guard.finish(ctx->pc==returnPc);
 }
 
 void nativeNetworkDisplay(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
@@ -483,8 +530,13 @@ void install(PS2Runtime& runtime) {
     runtime.registerFunction(0x1C72F0, nativeReliableSend);
     runtime.registerFunction(0x1C6C10, nativeSendPartition);
     runtime.registerFunction(0x1AFDD0,nativeEventSend);
+    runtime.registerFunction(0x1B0240,nativeRoomOwner);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x6647F0u,nativeMotionCorrection);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x67ED50u,nativeMotionReceive);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x6BBBA0u,nativeEnemyUpdate);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x65E4A0u,nativeEnemyIntegrate);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x63ACA0u,nativeEnemyReceive);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x63ABB0u,nativeEnemyPublish);
     // Item/door claims: the host's reply (o8, overlay id 10) is sent at once.
     runtime.registerOverlayFunction(0x810000u,0x336F574Du,4u,10u,0x8106D0u,nativeClaimReply);
     runtime.registerOverlayFunction(0x810000u,0x336F574Du,4u,10u,0x814720u,networkScenarioState);

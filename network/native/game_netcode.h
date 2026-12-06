@@ -89,6 +89,13 @@ class MotionRecord {
     std::array<uint8_t,14> saved_{};
 };
 // Changes/restores only our exact value. Server-supplied non-default tuning wins.
+// Do not lower this to 0. The send pump (File #1 1C7510) flushes the reliable
+// queue (1C72F0) first and skips the unreliable queue (1C7400) for that call
+// whenever the reliable send returns -1 (e.g. a full SDK window). At 0 the
+// owner attempted a reliable send on every call, and each failure starved the
+// unreliable lane that carries enemy movement/state: in a two-player test the
+// non-owner's enemies idled and rarely aggroed. 100 ms is RC2's validated value;
+// fast enemy state uses the separate REO2 stream instead (enemy_sync.cpp).
 inline void cadence(uint8_t* ram,const GameLayout& g,bool enabled) {
     const uint32_t bits=read<uint32_t>(ram,g.interval);
     const uint32_t fast=0x3dcccccdu; // 100 ms batch opportunities, not world tick rate.
