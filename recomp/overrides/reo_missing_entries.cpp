@@ -82,6 +82,7 @@ void o2_006647F0_0x6647f0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_0067ED50_0x67ed50(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001AFDD0_0x1afdd0(uint8_t*, R5900Context*, PS2Runtime*);
 
+namespace reo_fast_room_load { void install(PS2Runtime& runtime); } // reo_fast_room_load.cpp
 namespace reo_boot_skip { void install(PS2Runtime& runtime); } // reo_boot_skip.cpp
 
 namespace reo_missing_entries {
@@ -440,6 +441,7 @@ void install(PS2Runtime& runtime) {
     runtime.registerOverlayFunction(0x570000u, 0x336F574Du, 4u, 4u, 0x5A15C0u, browserDeactivate);
     runtime.registerOverlayFunction(0x6E0000u, 0x336F574Du, 4u, 6u, 0x732AA0u, httpCompletionByte);
     runtime.registerOverlayFunction(0x6E0000u, 0x336F574Du, 4u, 6u, 0x732AB0u, httpCompletionByte);
+    reo_fast_room_load::install(runtime); // instant scenario member reads (room-name screen)
     reo_boot_skip::install(runtime); // Start skips the boot logos, title splash and title movie
 }
 } // namespace reo_missing_entries
