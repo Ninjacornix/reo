@@ -618,6 +618,7 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
         list(APPEND _reo_handwritten_sources overrides/ground_query_diagnostic.cpp)
         # Unregistered File #1 entry points (resume PCs, stutter fixes).
         list(APPEND _reo_handwritten_sources overrides/reo_missing_entries.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_boot_skip.cpp)
         if(WIN32 AND REO_BUILD_GPU_GS)
             set(_reo_movie_game_sources
                 "${_reo_adapter_source}/movie_runtime/native_movie_game.cpp"
