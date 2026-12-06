@@ -95,6 +95,21 @@ inline void cadence(uint8_t* ram,const GameLayout& g,bool enabled) {
     if (enabled && bits==0x3f000000u) write(ram,g.interval,fast);
     else if (!enabled && bits==fast) write<uint32_t>(ram,g.interval,0x3f000000u);
 }
+// File #1 only. 1C6C10 moves queued outgoing packets into the send cursors
+// (class 4 / other) and into the host's own receive cursor (1C6E70) only once its
+// elapsed time 335074 reaches the constant at 252D70: 0.2667 s, i.e. 8 updates.
+// Every original message, item and door claims included, waited up to that long
+// before any batch could carry it, so the 100 ms batch interval above never
+// applied. In the ninth test the client's datagrams left every 260-300 ms, and
+// each item-claim leg took 233-267 ms, even for the host's own claim. Only 1C6C10
+// reads this constant. Changes/restores only our exact value.
+inline constexpr uint32_t File1Partition=0x252d70, File1PartitionElapsed=0x335074;
+inline void partitionCadence(uint8_t* ram,bool enabled) {
+    const uint32_t original=0x3e888889u, fast=0x3db851ecu; // 0.2667 s -> 0.09 s (three updates)
+    const uint32_t bits=read<uint32_t>(ram,File1Partition);
+    if (enabled && bits==original) write(ram,File1Partition,fast);
+    else if (!enabled && bits==fast) write<uint32_t>(ram,File1Partition,original);
+}
 inline uint32_t eventReliability(const uint8_t* ram,const GameLayout& g,uint32_t group,uint32_t record,uint32_t mode) {
     if ((mode!=2 && mode!=3) || record>0x2000000u-2 || ram[record+1]<2 || record>0x2000000u-ram[record+1]) return mode;
     auto& state=runtime();

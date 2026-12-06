@@ -9,7 +9,13 @@
 #include "../../network/native/ee_count_clock.h"
 #include "../../network/native/automatic_account.h"
 #include "../../network/native/game_netcode.h"
+#include <algorithm>
+#include <array>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <vector>
 #include <cstring>
 #include <atomic>
 
@@ -78,9 +84,11 @@ void sub_001DF99C_0x1df99c(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001EA000_0x1ea000(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001C8850_0x1c8850(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001C72F0_0x1c72f0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001C6C10_0x1c6c10(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_006647F0_0x6647f0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_0067ED50_0x67ed50(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001AFDD0_0x1afdd0(uint8_t*, R5900Context*, PS2Runtime*);
+void o8_008106D0_0x8106d0(uint8_t*, R5900Context*, PS2Runtime*);
 
 namespace reo_fast_room_load { void install(PS2Runtime& runtime); } // reo_fast_room_load.cpp
 namespace reo_boot_skip { void install(PS2Runtime& runtime); } // reo_boot_skip.cpp
@@ -88,6 +96,47 @@ namespace reo_fast_memcard { void install(PS2Runtime& runtime); } // reo_fast_me
 
 namespace reo_missing_entries {
 namespace {
+// Item/door claims. Online, picking up an item asks the session authority for
+// permission first (o2 66CFE0 phase 4 waits for B34/B35): 67FF80 sends the
+// request through 1AFDD0 with a2=1, the host decides in o8 8116D0 and replies
+// through 8106D0, and 6801B0 stores the answer. Both legs ride the reliable
+// class-4 batch, which 1C72F0 sends only once its accumulator (3351E8) reaches
+// the interval at 235F60 and which it resets after every send. The next few
+// pump calls after either leg are sent at once instead; the host still decides,
+// so two players can never take the same item. [ITEM-CLAIM] lines (diagnostics,
+// see verboseLogs) carry t_us on the network-metrics clock.
+//
+// Forcing the batch alone did not help (ninth test: every leg still took
+// 233-267 ms, also for the host's own claim). Before any batch can carry a
+// message, 1C6C10 must move it out of the outgoing queue into the send cursors
+// and the host's local receive cursor (1C6E70), and it does so only every
+// 0.2667 s (see partitionCadence in game_netcode.h). Claim legs now also force
+// that partition on the next network ticks.
+unsigned urgentPumps = 0, urgentPartitions = 0;
+void claimTrace(const char* what, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    static unsigned lines = 0;
+    if (lines >= 1200 || !reo_network::native::verboseLogs()) return;
+    ++lines;
+    std::fprintf(stderr, "[ITEM-CLAIM] t_us=%llu %s %08x %08x %08x %08x\n",
+                 (unsigned long long)reo_network::native::nowUs(), what, a, b, c, d);
+}
+bool claimOnline(const uint8_t* rdram) { return rdram[0x3243FB] == 1 || rdram[0x3243FB] == 2; }
+// Local A/B test switch (not REO_*: the launcher strips those). 0 keeps the
+// original 0.2667 s outgoing partition and no forced partitions.
+bool partitionDisabled() {
+    static const bool disabled = [] {
+        const char* value = std::getenv("OUTBREAK_TEST_PARTITION");
+        const bool off = value && value[0] == '0';
+        if (off) std::fprintf(stderr, "[COOP-RATE] send partition change disabled by OUTBREAK_TEST_PARTITION=0\n");
+        return off;
+    }();
+    return disabled;
+}
+void nativeClaimReply(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    claimTrace("host-reply", GPR_U32(ctx,4), GPR_U32(ctx,5), GPR_U32(ctx,6), GPR_U32(ctx,7));
+    urgentPumps = 3; urgentPartitions = 3;
+    o8_008106D0_0x8106d0(rdram, ctx, runtime);
+}
 void nativeReliableSend(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     const char* host = std::getenv("REO_COOP_HOST");
     const char* mode = std::getenv("REO_COOP_PLATFORM_AUTH");
@@ -100,10 +149,38 @@ void nativeReliableSend(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) 
         std::fprintf(stderr, "[COOP-RATE] File #1 reliable batching: 1000 -> 500 ms\n");
     }
     reo_network::native::capture(rdram,reo_network::native::File1);
-    reo_network::native::cadence(rdram,reo_network::native::File1,
-                               reo_network::native::runtime().enhanced(reo_network::native::nowUs()));
+    const bool enhanced=reo_network::native::runtime().enhanced(reo_network::native::nowUs());
+    reo_network::native::cadence(rdram,reo_network::native::File1,enhanced);
+    {
+        static int reported=-1;
+        reo_network::native::partitionCadence(rdram,enhanced && !partitionDisabled());
+        const int fast=READ32(reo_network::native::File1Partition)==0x3db851ecu;
+        if(fast!=reported) {
+            std::fprintf(stderr,"[COOP-RATE] File #1 send partition: %s\n",fast ? "267 -> 90 ms" : "original 267 ms");
+            reported=fast;
+        }
+    }
     reo_network::native::worldPump(rdram,ctx,runtime,false);
+    const bool urgent = urgentPumps != 0;
+    const uint32_t returnPc = GPR_U32(ctx,31);
+    if (urgent) {
+        // At most three forced batches per claim leg: the claim reaches the
+        // class-4 cursor at the end of the update that queued it.
+        --urgentPumps;
+        WRITE32(0x3351E8, READ32(0x235F60));
+    }
     sub_001C72F0_0x1c72f0(rdram, ctx, runtime);
+    if (urgent && ctx->pc == returnPc) claimTrace("batch-flush (result)", GPR_U32(ctx,2), urgentPumps, 0, 0);
+}
+// State-5 network callback (from 1C6A40, before the send pump): see urgentPartitions.
+void nativeSendPartition(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    if (urgentPartitions && partitionDisabled()) urgentPartitions = 0;
+    if (urgentPartitions) {
+        --urgentPartitions;
+        WRITE32(reo_network::native::File1PartitionElapsed, READ32(reo_network::native::File1Partition));
+        claimTrace("partition (remaining)", urgentPartitions, 0, 0, 0);
+    }
+    sub_001C6C10_0x1c6c10(rdram, ctx, runtime);
 }
 void nativeMotionCorrection(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
     reo_network::native::correction(rdram,reo_network::native::File1,GPR_U32(ctx,4));
@@ -114,6 +191,15 @@ void nativeMotionReceive(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
     o2_0067ED50_0x67ed50(rdram,ctx,runtime);
 }
 void nativeEventSend(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
+    if(GPR_U32(ctx,6)==1 && claimOnline(rdram)) {
+        // a2=1: authority-bound claim/release (67FF80) or the host's rare row
+        // update (810F50). Send it at the next pump.
+        const uint32_t record=GPR_U32(ctx,5);
+        uint32_t head=0, tail=0;
+        if(record>=0x100000u && record<=0x2000000u-8) { head=READ32(record); tail=READ32(record+4); }
+        claimTrace("request (group, record bytes 0-3, 4-7)", GPR_U32(ctx,4), head, tail, GPR_U32(ctx,7));
+        urgentPumps=3; urgentPartitions=3;
+    }
     reo_network::native::worldObserve(rdram,false,GPR_U32(ctx,4),GPR_U32(ctx,5));
     const auto mode=reo_network::native::reliableRefresh && GPR_U32(ctx,4)==8 ? 4u :
         reo_network::native::eventReliability(rdram,reo_network::native::File1,GPR_U32(ctx,4),GPR_U32(ctx,5),GPR_U32(ctx,7));
@@ -395,9 +481,12 @@ void networkScenarioState(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) 
 // Call after all generated (and overlay) registration.
 void install(PS2Runtime& runtime) {
     runtime.registerFunction(0x1C72F0, nativeReliableSend);
+    runtime.registerFunction(0x1C6C10, nativeSendPartition);
     runtime.registerFunction(0x1AFDD0,nativeEventSend);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x6647F0u,nativeMotionCorrection);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x67ED50u,nativeMotionReceive);
+    // Item/door claims: the host's reply (o8, overlay id 10) is sent at once.
+    runtime.registerOverlayFunction(0x810000u,0x336F574Du,4u,10u,0x8106D0u,nativeClaimReply);
     runtime.registerOverlayFunction(0x810000u,0x336F574Du,4u,10u,0x814720u,networkScenarioState);
     runtime.registerOverlayFunction(0x570000u, 0x336F574Du, 4u, 4u, 0x5F8280u, nativeNetworkDisplay);
     runtime.registerOverlayFunction(0x570000u, 0x336F574Du, 4u, 4u, 0x5809B0u, nativePasswordPoll);

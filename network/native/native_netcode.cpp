@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 
@@ -41,6 +42,14 @@ std::shared_ptr<State> sharedRuntime() {
 }
 State& runtime() { return *sharedRuntime(); }
 uint64_t nowUs() { return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
+bool verboseLogs() {
+    static const bool on = [] {
+        const char* trace = std::getenv("REO_NET_TRACE");       // launcher: Developer > Transport log
+        const char* debug = std::getenv("OUTBREAK_DEBUG_LOGS");
+        return (trace && *trace && std::strcmp(trace, "0") != 0) || (debug && std::strcmp(debug, "1") == 0);
+    }();
+    return on;
+}
 void State::reset() { std::lock_guard lock(mutex_); status_ = {}; validLocal_=false; tracks_={}; worldValid_=worldRequest_=false; worldPeers_={}; worldPending_.clear(); }
 void State::status(const Status& value) {
     std::lock_guard lock(mutex_);

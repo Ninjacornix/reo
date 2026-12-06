@@ -37,7 +37,13 @@ evaluation; RC2 does not depend on Steam or its relay service.
 ## Motion and critical events
 
 Enhanced rooms use 100 ms opportunities to drain the original reliable batch
-queue. This is not a 10 Hz world simulation. Player position/yaw samples are
+queue. This is not a 10 Hz world simulation. Before a batch can carry a message,
+File #1 `1C6C10` must move it out of the outgoing queue. That step fills the
+send cursors and the host's own receive cursor (`1C6E70`). It runs only when its
+elapsed time `335074` reaches the constant at `252D70`, 0.2667 s (8 updates).
+Until the tenth test this capped every original message at that rate. Enhanced
+mode now sets that constant to 0.09 s (three updates), and other modes restore
+the original. Only `1C6C10` reads it. Player position/yaw samples are
 independent, replaceable UDP updates capped at 20 Hz. The receiver rejects old
 sequences, duplicates, invalid positions, other epochs and conflicting actor
 ownership. Buffers are bounded to 32 samples per actor. Interpolation uses sender
@@ -58,6 +64,30 @@ group 1–4 coalescing stay under original code. The typed enemy set is
 `08,09,32,33,36,59`, plus File #1 `54,55`. Other enemy subtypes retain their
 original delivery mode. This is bounded coverage, not a claim that every original
 event subtype has been classified.
+
+Item and door claims: online, the pickup state machine (o2 `66CFE0`, phase 4)
+waits for the session authority's answer before the prompt appears.
+- Request: `67FF80` sends it through `1AFDD0` with `a2`=1.
+- Decision: host `8116D0`.
+- Reply: `8106D0`.
+- Answer: `6801B0` writes `B34`/`B35`.
+- Both legs ride the class-4 batch. `1C72F0` sends it once its accumulator
+  `3351E8` reaches `235F60` and resets it after each send.
+- The next three pump calls after either leg are now forced (accumulator set
+  to the interval). The host still decides.
+- `[ITEM-CLAIM]` lines log both legs and the forced batches with `t_us`, to
+  locate any wait that remains (users reported about 2 s with a 100 ms
+  interval).
+- The ninth test measured each leg at 233–267 ms despite the forced batches,
+  including the host's own claim, which loops back locally.
+  - Cause: the 0.2667 s outgoing-queue partition above. The claim sat in
+    that queue until the next partition; the forced batch had nothing new to
+    send.
+  - The hosted server's log showed the same: client datagrams left every
+    260–300 ms, and the server relayed and ACKed them within the same
+    millisecond.
+  - Claim legs now also force that partition on the next three network ticks
+    (hook on `1C6C10`), and enhanced mode partitions every 0.09 s.
 
 ## World consistency and repair
 
@@ -90,6 +120,12 @@ event promotions and world-refresh counters. Hosted servers write the same
 filename in their state folder, reporting transport queue depth and RTT estimates.
 These files contain metadata, not authentication payloads. Render FPS is separate
 from these networking measurements.
+
+Diagnostic log lines (`[ENEMY-*]`, `[ITEM-CLAIM]`, `[REMOTE-PLAYER]`,
+`[SKIP-VOTE]`, per-read `[FAST-LOAD]`, per-step `[FAST-MEMCARD]`) and the
+per-cause `enemy_*` metrics are off for players. They are on with the
+launcher's Developer "Transport log" option (`REO_NET_TRACE`) or
+`OUTBREAK_DEBUG_LOGS=1`; one-time install and warning lines always print.
 
 `tools/native_netcode_check/run.bat` checks wire framing, compatibility, ownership,
 freshness, canonical digests and deterministic three-peer impairment scenarios.
