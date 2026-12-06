@@ -52,6 +52,17 @@ remote PCs do not need synchronized clocks. Stale samples stop after 300 ms.
 Pause/loading and room changes invalidate samples. The original scripted-movement
 exceptions remain in the guest correction handler.
 
+Remote players walked unevenly on the other screen (also in the original build):
+- Samples are stamped with the capture time and sent once per capture. Resending
+  the same pose with a later stamp made the walk stop and jump ("skipping").
+- The playout clock only moves forward (it eases toward `now - offset - buffer`
+  by at most 2 ms per step) and extrapolates up to one interval past the newest
+  sample.
+- `correction()` writes the target one update ahead with 2 steps left (`D90`).
+  With 1 step the actor landed exactly on the target, `663C00` then took the
+  walk bearing from a zero vector, and in some directions the player walked
+  backward (substate 9) while moving forward.
+
 The guest owner feeds the original actor correction record and retains its
 animation/collision gates. Original full actor packets keep their non-motion
 actions; only verified position/yaw fields are temporarily adapted to the fresh

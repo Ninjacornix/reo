@@ -35,17 +35,25 @@ inline bool correction(uint8_t* ram,const GameLayout& g,uint32_t actor) {
     const auto room=read<uint16_t>(ram,g.room);
     if (slot==ram[g.local] || !ram[actor] || ram[actor+2] || ram[actor+3]!=slot || read<uint16_t>(ram,actor+0x1e2)!=room)
         return false;
-    Motion target;
-    if (!runtime().target(slot,room,nowUs(),target)) return false;
+    Motion target, next;
+    if (!runtime().target(slot,room,nowUs(),target,&next)) return false;
     // Feed the original target record. Its updater still checks animation states,
     // collision, authority, active/local status and scripted movement exceptions.
+    // The updater (6647F0) moves 1/remaining of the way, then picks the walk
+    // animation (663C00) from the bearing current -> target against the facing.
+    // With 1 step left the actor landed exactly on the target, the bearing came
+    // from a zero vector and only the facing decided: in some directions the
+    // remote player walked backward (substate 9) while moving forward. Aim one
+    // update ahead with 2 steps: the actor still advances one update's movement
+    // (same speed classification) and the bearing is the real direction.
     for(size_t i=0;i<3;++i) {
-        write(ram,actor+g.target+uint32_t(i*4),target.xyz[i]);
+        write(ram,actor+g.target+uint32_t(i*4),next.xyz[i]);
         write<uint32_t>(ram,actor+g.target+12+uint32_t(i*4),0);
     }
-    write(ram,actor+g.targetYaw,target.yaw);
-    write<uint16_t>(ram,actor+g.remaining,1);
+    write(ram,actor+g.targetYaw,next.yaw);
+    write<uint16_t>(ram,actor+g.remaining,2);
     write<uint16_t>(ram,actor+g.remaining-2,0);
+    (void)target;
     return true;
 }
 // Preserve the non-motion fields and the original receiver's stateful actions.

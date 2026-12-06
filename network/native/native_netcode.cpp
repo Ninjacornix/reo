@@ -290,9 +290,13 @@ void State::local(const Motion* value,uint64_t now) {
         for(auto& track:tracks_) track.samples.clear();
     }
     validLocal_=value && valid(*value);
-    if (validLocal_) { local_=*value; localAt_=now; }
+    if (validLocal_) { local_=*value; localAt_=now; ++localSerial_; }
 }
 bool State::local(Motion& value,uint64_t now) const { std::lock_guard lock(mutex_); value=local_; return validLocal_ && now>=localAt_ && now-localAt_<=100000; }
+bool State::localCapture(Motion& value,uint64_t now,uint64_t& at,uint64_t& serial) const {
+    std::lock_guard lock(mutex_); value=local_; at=localAt_; serial=localSerial_;
+    return validLocal_ && now>=localAt_ && now-localAt_<=100000;
+}
 bool State::receive(uint32_t source,uint32_t sequence,uint64_t sent,uint64_t now,const Motion& value) {
     std::lock_guard lock(mutex_);
     if (!valid(value) || !sent || source == status_.session ||
@@ -327,22 +331,45 @@ bool State::peerRoom(uint8_t slot,uint64_t now,uint16_t& room) const {
     room=t.samples.back().motion.room;
     return true;
 }
-bool State::target(uint8_t slot,uint16_t room,uint64_t now,Motion& value) const {
+bool State::target(uint8_t slot,uint16_t room,uint64_t now,Motion& value,Motion* ahead) const {
     std::lock_guard lock(mutex_);
     if (slot>=4 || status_.mode!=Mode::Enhanced || now<status_.received || now-status_.received>2500000) return false;
     const auto& t=tracks_[slot];
     if (t.samples.empty() || now<t.samples.back().arrived || now-t.samples.back().arrived>300000 || t.samples.back().motion.room!=room) return false;
-    const double target=double(now)-t.offset-delay(t.jitter);
-    const Sample* a=&t.samples.front();
-    const Sample* b=a;
-    for (const auto& s:t.samples) { b=&s; if (double(s.sent)>=target) break; a=&s; }
-    value=b->motion;
-    if (a!=b && a->motion.room==room && b->sent>a->sent) {
-        const double alpha=std::clamp((target-double(a->sent))/double(b->sent-a->sent),0.0,1.0);
-        for (size_t i=0;i<3;++i) value.xyz[i]=float(a->motion.xyz[i]+(b->motion.xyz[i]-a->motion.xyz[i])*alpha);
-        const int delta=int16_t(uint16_t(b->motion.yaw-a->motion.yaw));
-        value.yaw=uint16_t(int(a->motion.yaw)+int(std::lround(delta*alpha)));
+    // Playout time never runs backward (a jitter rise used to pull the target back
+    // a few cm, which picked the walk-backward animation) and eases toward the
+    // desired delay by at most 2 ms per call.
+    const double desired=double(now)-t.offset-std::max(delay(t.jitter),50000.0);
+    double target=desired;
+    if (t.playoutAt && now>=t.playoutAt && std::abs(desired-(t.playout+double(now-t.playoutAt)))<200000) {
+        const double projected=t.playout+double(now-t.playoutAt);
+        target=std::max(t.playout,projected+std::clamp(desired-projected,-2000.0,2000.0));
     }
+    t.playout=target; t.playoutAt=now;
+    const auto sampleAt=[&](double time,Motion& out) {
+        const Sample* a=&t.samples.front();
+        const Sample* b=a;
+        for (const auto& s:t.samples) { b=&s; if (double(s.sent)>=time) break; a=&s; }
+        out=b->motion;
+        if (a==b && t.samples.size()>=2 && double(b->sent)<time) {
+            // Late sample: continue the last step for up to one interval instead of
+            // holding (a held target reads as stopping, then running).
+            const auto& p=t.samples[t.samples.size()-2];
+            const double span=double(b->sent-p.sent);
+            if (span>0 && p.motion.room==room) {
+                const double lead=std::min(time-double(b->sent),double(StreamIntervalUs));
+                for (size_t i=0;i<3;++i) out.xyz[i]=float(b->motion.xyz[i]+(b->motion.xyz[i]-p.motion.xyz[i])*(lead/span));
+            }
+        }
+        if (a!=b && a->motion.room==room && b->sent>a->sent) {
+            const double alpha=std::clamp((time-double(a->sent))/double(b->sent-a->sent),0.0,1.0);
+            for (size_t i=0;i<3;++i) out.xyz[i]=float(a->motion.xyz[i]+(b->motion.xyz[i]-a->motion.xyz[i])*alpha);
+            const int delta=int16_t(uint16_t(b->motion.yaw-a->motion.yaw));
+            out.yaw=uint16_t(int(a->motion.yaw)+int(std::lround(delta*alpha)));
+        }
+    };
+    sampleAt(target,value);
+    if (ahead) sampleAt(target+double(StreamIntervalUs),*ahead);
     return true;
 }
 double State::jitterMs() const { std::lock_guard lock(mutex_); double v=0; for (const auto& t:tracks_) v=std::max(v,t.jitter); return v/1000; }
@@ -479,13 +506,19 @@ std::vector<std::vector<uint8_t>> Channel::poll(uint64_t now) {
         helloAt_=now; ++attempts_;
     }
     Motion m;
-    if (state_.enhanced(now) && s.features&MotionStream && state_.local(m,now) && (!motionAt_ || now>=motionAt_)) {
+    uint64_t captured = 0, serial = 0;
+    // One sample per guest capture, stamped with the capture time: sending on an
+    // own 33 ms clock repeated positions with new stamps, so remote players'
+    // targets paused and then doubled their step (the "skipping" walk).
+    if (state_.enhanced(now) && s.features&MotionStream && state_.localCapture(m,now,captured,serial) &&
+        serial!=motionSerial_ && (!motionAt_ || now+20000>=motionAt_)) {
+        motionSerial_=serial;
         std::vector<uint8_t> body(18); body[0]=m.slot; put16(body,2,m.room);
         for (size_t i=0;i<3;++i) putFloat(body,4+i*4,m.xyz[i]);
         put16(body,16,m.yaw);
-        out.push_back(encode(3,session_,s.room,s.epoch,++sequence_,now,body));
-        // One sample per game update (30 Hz). Preserve the phase between polls;
-        // restarting the interval at each send would quantize the stream down.
+        out.push_back(encode(3,session_,s.room,s.epoch,++sequence_,captured ? captured : now,body));
+        // Preserve the phase between polls; restarting the interval at each send
+        // would quantize the stream below the guest's 30 Hz update rate.
         motionAt_=motionAt_ && motionAt_+StreamIntervalUs>now ? motionAt_+StreamIntervalUs : now+StreamIntervalUs;
         ++sent_;
     }

@@ -188,13 +188,63 @@ void nativeSendPartition(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     }
     sub_001C6C10_0x1c6c10(rdram, ctx, runtime);
 }
+// Remote player diagnostics ([REMOTE-PLAYER], see verboseLogs): every applied
+// full state record (67ED50 types 1/5, which copy the sender's action bytes U0..3
+// into the remote actor's +8..+B) with the actor's state before and after, and
+// every change of a remote player's action between records (from 6647F0, once
+// per remote actor and update).
+std::array<std::array<uint8_t, 4>, 4> remoteSeen{};
+std::array<bool, 4> remoteSeenValid{};
+unsigned remoteLines = 0;
+__attribute__((format(printf, 1, 2))) void remoteTrace(const char* format, ...) {
+    if (!reo_network::native::verboseLogs() || remoteLines >= 1500) return;
+    ++remoteLines;
+    char line[320];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    std::fprintf(stderr, "[REMOTE-PLAYER] t_us=%llu %s\n", (unsigned long long)reo_network::native::nowUs(), line);
+}
+bool remotePlayer(const uint8_t* rdram, uint32_t actor, unsigned& slot) {
+    if (actor < 0x4A5C30u || actor >= 0x4A5C30u + 0x10E0u * 4 || (actor - 0x4A5C30u) % 0x10E0u) return false;
+    slot = (actor - 0x4A5C30u) / 0x10E0u;
+    return slot != rdram[0x4BADED] && rdram[actor] && claimOnline(rdram) && rdram[0x4BADD0] == 2;
+}
 void nativeMotionCorrection(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
+    const uint32_t actor = GPR_U32(ctx,4);
+    unsigned slot = 0;
+    if (remotePlayer(rdram, actor, slot)) {
+        const uint8_t* s = rdram + actor + 8;
+        if (remoteSeenValid[slot] && std::memcmp(remoteSeen[slot].data(), s, 4))
+            remoteTrace("slot=%u local-change %u.%u.%u.%u -> %u.%u.%u.%u", slot, remoteSeen[slot][0],
+                        remoteSeen[slot][1], remoteSeen[slot][2], remoteSeen[slot][3], s[0], s[1], s[2], s[3]);
+        std::memcpy(remoteSeen[slot].data(), s, 4); remoteSeenValid[slot] = true;
+    }
     reo_network::native::correction(rdram,reo_network::native::File1,GPR_U32(ctx,4));
     o2_006647F0_0x6647f0(rdram,ctx,runtime);
 }
 void nativeMotionReceive(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
-    reo_network::native::MotionRecord record(rdram,reo_network::native::File1,GPR_U32(ctx,4),GPR_U32(ctx,5));
-    o2_0067ED50_0x67ed50(rdram,ctx,runtime);
+    const uint32_t sender = GPR_U32(ctx,4), packet = GPR_U32(ctx,5), returnPc = GPR_U32(ctx,31);
+    const uint32_t actor = 0x4A5C30u + 0x10E0u * (sender - 1);
+    unsigned slot = 0;
+    const bool trace = sender >= 1 && sender <= 4 && packet >= 0x100000u && packet < 0x2000000u - 48 &&
+        (rdram[packet] == 1 || rdram[packet] == 2 || rdram[packet] == 5) && remotePlayer(rdram, actor, slot);
+    std::array<uint8_t, 4> before{};
+    if (trace) std::memcpy(before.data(), rdram + actor + 8, 4);
+    {
+        reo_network::native::MotionRecord record(rdram,reo_network::native::File1,sender,packet);
+        o2_0067ED50_0x67ed50(rdram,ctx,runtime);
+    }
+    if (trace && ctx->pc == returnPc) {
+        const uint8_t* u = rdram + packet + 4;
+        const uint8_t* s = rdram + actor + 8;
+        if (rdram[packet] != 2)   // type 2 (packed motion) carries no state and flooded the log
+            remoteTrace("slot=%u record type=%u sent=%u.%u.%u.%u state %u.%u.%u.%u -> %u.%u.%u.%u", slot,
+                        rdram[packet], u[0], u[1], u[2], u[3], before[0], before[1], before[2], before[3],
+                        s[0], s[1], s[2], s[3]);
+        std::memcpy(remoteSeen[slot].data(), s, 4); remoteSeenValid[slot] = true;
+    }
 }
 void nativeEventSend(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
     if(GPR_U32(ctx,6)==1 && claimOnline(rdram)) {

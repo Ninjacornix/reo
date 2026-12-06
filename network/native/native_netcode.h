@@ -101,8 +101,11 @@ class State {
     bool enhanced(uint64_t now) const;
     void local(const Motion* value, uint64_t now = nowUs());
     bool local(Motion& value, uint64_t now) const;
+    // Latest capture with its capture time and serial (each capture is sent once).
+    bool localCapture(Motion& value, uint64_t now, uint64_t& at, uint64_t& serial) const;
     bool receive(uint32_t source, uint32_t sequence, uint64_t sent, uint64_t now, const Motion& value);
-    bool target(uint8_t slot, uint16_t room, uint64_t now, Motion& value) const;
+    // ahead (optional): the same track one game update later than value.
+    bool target(uint8_t slot, uint16_t room, uint64_t now, Motion& value, Motion* ahead = nullptr) const;
     // Room of a remote player per its fresh motion stream (false: no fresh sample,
     // e.g. loading, menus outside gameplay, or not in the session).
     bool peerRoom(uint8_t slot, uint64_t now, uint16_t& room) const;
@@ -146,12 +149,16 @@ class State {
         bool numbered = false;
         std::deque<Sample> samples;
         double offset = 0, jitter = 0;
+        // Playout clock for remote players: monotonic, eased toward the target
+        // delay (see State::target).
+        mutable double playout = 0;
+        mutable uint64_t playoutAt = 0;
     };
     mutable std::mutex mutex_;
     Status status_{};
     Motion local_{};
     bool validLocal_ = false;
-    uint64_t localAt_ = 0;
+    uint64_t localAt_ = 0, localSerial_ = 0;
     uint64_t promoted_ = 0;
     WorldDigest world_{};
     WorldStats worldStats_{};
@@ -206,7 +213,7 @@ class Channel {
     uint32_t session() const { return session_; }
   private:
     State& state_;
-    uint64_t nonce_, helloAt_ = 0, motionAt_ = 0, worldAt_ = 0, enemyAt_ = 0;
+    uint64_t nonce_, helloAt_ = 0, motionAt_ = 0, worldAt_ = 0, enemyAt_ = 0, motionSerial_ = 0;
     uint64_t enemySent_ = 0, enemyReceived_ = 0, enemyRejected_ = 0;
     uint64_t enemyReleasesSent_ = 0, enemyReleasesReceived_ = 0;
     uint32_t session_ = 0, sequence_ = 0, statusSequence_ = 0;
