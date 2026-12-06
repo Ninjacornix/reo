@@ -97,6 +97,8 @@ void o2_0065E4A0_0x65e4a0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_0063ACA0_0x63aca0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_0063ABB0_0x63abb0(uint8_t*, R5900Context*, PS2Runtime*);
 void o8_008106D0_0x8106d0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_005EE260_0x5ee260(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_005F1A00_0x5f1a00(uint8_t*, R5900Context*, PS2Runtime*);
 
 namespace reo_fast_room_load { void install(PS2Runtime& runtime); } // reo_fast_room_load.cpp
 namespace reo_boot_skip { void install(PS2Runtime& runtime); } // reo_boot_skip.cpp
@@ -145,7 +147,9 @@ void nativeClaimReply(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     urgentPumps = 3; urgentPartitions = 3;
     o8_008106D0_0x8106d0(rdram, ctx, runtime);
 }
+void skipMonitor(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
 void nativeReliableSend(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    skipMonitor(rdram, ctx, runtime);
     const char* host = std::getenv("REO_COOP_HOST");
     const char* mode = std::getenv("REO_COOP_PLATFORM_AUTH");
     if (host && *host && mode && std::strcmp(mode, "native") == 0 &&
@@ -316,6 +320,255 @@ void nativeAimMotion(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     rdram[actor + 9] = 1; rdram[actor + 10] = 0; rdram[actor + 11] = 0;
     const bool called = guestCall(rdram, ctx, runtime, SetActionMotion, actor);
     remoteTrace("slot=%u aim kept after 2.%u (motion %s)", slot, sub, called ? "set" : "call failed");
+}
+// Cutscene skip votes. Online, Start held inside a cutscene's middle window (frame
+// >= 32 and >= 32 before its end) makes 5EFC40, the last of the sixteen 70C550
+// callbacks that 5EE260 runs every frame of substate 3, send a skip request
+// (67E150), which also casts the local vote. 5F1A00(sender slot, packet) accepts
+// one that matches the playing cutscene: the local vote sets bit 0 of 4BAE0E,
+// every remote vote (67E1F0) the next free bit, so the mask counts votes but loses
+// who cast them. 5F1970 skips once the count reaches the participants. We count
+// the accepted votes and, while the window lasts, show "1/3 players voted to skip"
+// through the game's own text queue (1B48E0: x, y, lifetime, size, text, alpha,
+// priority 1; it returns the alpha cell, record = cell - A: +0 active, +2 X, +4 Y,
+// +6 lifetime, +8 size, +9 fade phase, +B priority, +C text). 1B3E00 counts
+// lifetimes down; the draw callback 1B4500 draws while the font is loaded (3243D6)
+// and the offline pause byte 4BAE94 is clear, after 1B4450 drops any record that a
+// lower-numbered priority overlaps vertically. [SKIP-VOTE] lines (diagnostics, see
+// verboseLogs) trace the window, Start, each 5F1A00 outcome and the text record.
+constexpr uint32_t SkipMask = 0x4BAE0E, ControllerPointer = 0x7434C8, CutsceneController = 0x38ECA0;
+constexpr uint32_t TextCreate = 0x1B48E0, TextSlots = 0x3151D0, SkipPad = 0x324300;
+unsigned skipVoters = 0;
+uint32_t skipRecord = 0;          // our text record, 0 when none
+std::string skipText;
+unsigned skipRefreshes = 0, skipRefusals = 0, skipLosses = 0;
+unsigned skipLines = 0;
+__attribute__((format(printf, 1, 2))) void skipTrace(const char* format, ...) {
+    if (skipLines >= 800 || !reo_network::native::verboseLogs()) return;
+    ++skipLines;
+    char line[480];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    std::fprintf(stderr, "[SKIP-VOTE] t_us=%llu %s\n", (unsigned long long)reo_network::native::nowUs(), line);
+}
+uint16_t guestHalf(const uint8_t* rdram, uint32_t at) { uint16_t v; std::memcpy(&v, rdram + at, 2); return v; }
+uint32_t guestWord(const uint8_t* rdram, uint32_t at) { uint32_t v; std::memcpy(&v, rdram + at, 4); return v; }
+void guestSetHalf(uint8_t* rdram, uint32_t at, uint16_t v) { std::memcpy(rdram + at, &v, 2); }
+// Calls the game's text queue from a hook; the interrupted context and the guest
+// stack window it used are restored afterwards (as enemy_sync.cpp's Calls does).
+uint32_t createText(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, int x, int y, int lifetime,
+                    int size, const std::string& text) {
+    const uint32_t sp = GPR_U32(ctx, 29);
+    constexpr uint32_t Window = 4096;
+    static unsigned complaints = 0;
+    if (sp < 0x100000u + Window || sp > 0x2000000u || (sp & 15) || !runtime->hasFunction(TextCreate)) {
+        if (complaints++ < 8) skipTrace("text call skipped: guest sp %08x unusable or 1B48E0 missing", sp);
+        return 0;
+    }
+    const uint32_t bottom = sp - Window, textAt = bottom + 64;
+    std::vector<uint8_t> stack(rdram + bottom, rdram + bottom + Window);
+    const R5900Context saved = *ctx;
+    const size_t length = std::min<size_t>(text.size(), 127);
+    std::memcpy(rdram + textAt, text.data(), length);
+    rdram[textAt + length] = 0;
+    SET_GPR_U32(ctx, 29, sp - 512); SET_GPR_U32(ctx, 31, GuestReturn);
+    SET_GPR_U32(ctx, 4, uint32_t(x)); SET_GPR_U32(ctx, 5, uint32_t(y));
+    SET_GPR_U32(ctx, 6, uint32_t(lifetime)); SET_GPR_U32(ctx, 7, uint32_t(size));
+    SET_GPR_U32(ctx, 8, textAt); SET_GPR_U32(ctx, 9, 0x80);
+    ctx->pc = TextCreate;
+    runtime->lookupFunction(TextCreate)(rdram, ctx, runtime);
+    const uint32_t alpha = ctx->pc == GuestReturn ? GPR_U32(ctx, 2) : 0;
+    if (ctx->pc != GuestReturn && complaints++ < 8) skipTrace("text call: 1B48E0 left through %08x", ctx->pc);
+    std::memcpy(rdram + bottom, stack.data(), Window);
+    *ctx = saved;
+    return alpha >= 0x100000u + 0xA && alpha < 0x2000000u ? alpha - 0xA : 0;
+}
+bool skipRecordOurs(const uint8_t* rdram) {
+    if (!skipRecord || guestHalf(rdram, skipRecord) == 0) return false;
+    const char* text = reinterpret_cast<const char*>(rdram + skipRecord + 0xC);
+    return std::strncmp(text, skipText.c_str(), 127) == 0;
+}
+// Retires our record at once, as 1B3E00 does when a lifetime runs out.
+void hideSkipVotes(uint8_t* rdram) {
+    if (skipRecordOurs(rdram)) guestSetHalf(rdram, skipRecord, 0);
+    skipRecord = 0; skipText.clear();
+}
+// 5EE680 publishes *(7434C8) = 38ECA0; 5EE260 and 5EFC40 read through the pointer.
+uint32_t cutsceneController(const uint8_t* rdram) {
+    const uint32_t at = guestWord(rdram, ControllerPointer);
+    return at >= 0x100000u && at < 0x2000000u - 0x40u ? at : CutsceneController;
+}
+void traceRecord(const uint8_t* rdram, const char* what) {
+    const uint32_t r = skipRecord;
+    if (!r) return;
+    skipTrace("text %s record=%08x active=%u x=%d y=%d life=%d size=%u phase=%u alpha=%u prio=%u font=%u "
+              "pause=%u text=\"%.96s\"", what, r, guestHalf(rdram, r), int(int16_t(guestHalf(rdram, r + 2))),
+              int(int16_t(guestHalf(rdram, r + 4))), int(int16_t(guestHalf(rdram, r + 6))), rdram[r + 8], rdram[r + 9],
+              rdram[r + 0xA], rdram[r + 0xB], rdram[0x3243D6], rdram[0x4BAE94],
+              reinterpret_cast<const char*>(rdram + r + 0xC));
+}
+// Why 1B46E0 refused a record: 1B4590 wants one of the 32 records free and no
+// active record of a lower-numbered priority overlapping Y..Y+size; 1B4650 refuses
+// the same text at the same Y.
+void traceRefusal(const uint8_t* rdram, uint32_t sp, int y, int size, const std::string& text) {
+    unsigned active = 0, blockers = 0, duplicates = 0;
+    for (unsigned i = 0; i < 32; ++i) {
+        const uint32_t r = TextSlots + 0x8Cu * i;
+        if (!guestHalf(rdram, r)) continue;
+        ++active;
+        const int ry = int16_t(guestHalf(rdram, r + 4)), rsize = rdram[r + 8];
+        if (rdram[r + 0xB] < 1 && ry < y + size && y < ry + rsize) ++blockers;
+        if (ry == y && std::strncmp(reinterpret_cast<const char*>(rdram + r + 0xC), text.c_str(), 127) == 0)
+            ++duplicates;
+    }
+    skipTrace("text refused (attempt %u) sp=%08x queue active=%u/32 lower-priority overlaps=%u duplicates=%u "
+              "font=%u text=\"%.96s\"", skipRefusals, sp, active, blockers, duplicates, rdram[0x3243D6], text.c_str());
+}
+void nativeSkipVote(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    const uint32_t sender = GPR_U32(ctx, 4) & 0xff, packet = GPR_U32(ctx, 5), returnPc = GPR_U32(ctx, 31);
+    const uint8_t before = READ8(SkipMask);
+    unsigned id[4] = {};   // the ids 5F1A00 compares: packet +0/+2/+4/+8
+    if (packet >= 0x100000u && packet <= 0x2000000u - 10u)
+        for (unsigned i = 0; i < 4; ++i) id[i] = guestHalf(rdram, packet + (i < 3 ? 2 * i : 8));
+    o2_005F1A00_0x5f1a00(rdram, ctx, runtime);
+    if (ctx->pc != returnPc) {
+        skipTrace("vote slot=%u: 5F1A00 left through %08x, not %08x", sender, ctx->pc, returnPc);
+        return;
+    }
+    const uint8_t after = READ8(SkipMask);
+    const bool accepted = sender < 4 && after != before;
+    if (accepted) skipVoters |= 1u << sender;
+    // A held Start repeats the local request every frame: log each new outcome once.
+    static uint32_t lastOutcome = ~0u;
+    const uint32_t outcome = sender << 16 | unsigned(before) << 8 | after;
+    if (outcome == lastOutcome) return;
+    lastOutcome = outcome;
+    skipTrace("vote slot=%u %s %s mask %02x->%02x packet=%u.%u.%u/%u playing=%u.%u.%u/%u online=%u "
+              "players=%u participants=%u voters=%x", sender, sender == rdram[0x4BADED] ? "local" : "remote",
+              accepted ? "accepted" : "unchanged", before, after,
+              id[0], id[1], id[2], id[3], rdram[0x38ECCF], rdram[0x38ECD0], rdram[0x38ECD1],
+              guestWord(rdram, 0x38ECD4) & 0xffffu, claimOnline(rdram) ? 1u : 0u, guestWord(rdram, 0x4BAEA0),
+              rdram[0x4BAE32], skipVoters);
+}
+void displayVotes(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, unsigned voters);
+void nativeCutsceneTick(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    const uint32_t returnPc = GPR_U32(ctx, 31);
+    o2_005EE260_0x5ee260(rdram, ctx, runtime);
+    if (ctx->pc != returnPc) {
+        static unsigned elsewhere = 0;
+        if (elsewhere++ < 8) skipTrace("5EE260 left through %08x, not %08x", ctx->pc, returnPc);
+        return;
+    }
+    const uint32_t controller = cutsceneController(rdram);
+    const bool halved = rdram[0x3243CC] != 0;
+    const unsigned rawFrame = guestHalf(rdram, controller + 8), rawEnd = guestHalf(rdram, controller + 0x10);
+    const unsigned frame = halved ? rawFrame >> 1 : rawFrame, end = halved ? rawEnd >> 1 : rawEnd;
+    const int substate = int8_t(rdram[controller + 1]);
+    // 5EFC40's test (it runs in substate 3 only), on the frame just advanced.
+    const bool window = substate == 3 && frame >= 0x20 && int(end) - int(frame) >= 0x20;
+    const uint8_t mask = READ8(SkipMask);
+    const bool online = claimOnline(rdram);
+    const uint64_t now = reo_network::native::nowUs();
+    static uint64_t lastTick = 0;
+    if (now - lastTick > 1000000u)
+        skipTrace("cutscene ticking (5EE260) controller=%08x outer=%d substate=%d mode=%u frame=%u end=%u halved=%u "
+                  "online=%u mask=%02x participants=%u", controller, int(int8_t(rdram[controller])), substate,
+                  rdram[controller + 0x2F], frame, end, halved ? 1u : 0u, online ? 1u : 0u, mask, rdram[0x4BAE32]);
+    lastTick = now;
+    static bool wasWindow = false, wasStart = false;
+    if (window != wasWindow)
+        skipTrace("window %s frame=%u end=%u mask=%02x voters=%x", window ? "open" : "closed", frame, end, mask,
+                  skipVoters);
+    wasWindow = window;
+    const bool start = (guestHalf(rdram, SkipPad) & 0x8000u) != 0;
+    if (start && !wasStart)
+        skipTrace("Start held substate=%d frame=%u end=%u window=%u online=%u mask=%02x", substate, frame, end,
+                  window ? 1u : 0u, online ? 1u : 0u, mask);
+    wasStart = start;
+    if (!online || mask == 0) {
+        if (skipVoters) skipTrace("voters %x cleared (online=%u mask=%02x)", skipVoters, online ? 1u : 0u, mask);
+        skipVoters = 0;
+    }
+    if (!window || !skipVoters) {
+        if (skipRecord) {
+            traceRecord(rdram, window ? "hidden (no votes)" : "hidden (window closed)");
+            hideSkipVotes(rdram);
+        }
+        return;
+    }
+    displayVotes(rdram, ctx, runtime, skipVoters);
+}
+// Shows "A, B voted to skip" for the slots in voters (bit i = slot i), creating or
+// refreshing our text record in the game's queue. Used by the in-engine cutscene
+// path above and by the opening-movie path in skipMonitor.
+void displayVotes(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, unsigned voters) {
+    // The players' names are not reliably in memory during scenarios, so show
+    // "votes/players players voted to skip" (the user's choice). Players are the
+    // cutscene participants 4BAE32 when set, otherwise the roster count 4BAEA0.
+    unsigned votes = 0;
+    for (unsigned slot = 0; slot < 4; ++slot) votes += (voters >> slot) & 1u;
+    unsigned players = rdram[0x4BAE32];
+    if (players < 1 || players > 4) players = std::min<unsigned>(std::max<unsigned>(guestWord(rdram, 0x4BAEA0), 1u), 4u);
+    if (votes > players) players = votes;
+    std::string text = std::to_string(votes) + "/" + std::to_string(players) + " players voted to skip";
+    // Fits the 640-unit line: ASCII advances half the font size; 4 x 16-character
+    // names make 84 characters at most, drawn at size 14.
+    constexpr int Margin = 16;
+    const int size = std::clamp(2 * ((640 - 2 * Margin) / std::max<int>(1, int(text.size()))), 10, 20);
+    if (skipRecordOurs(rdram) && text == skipText) {
+        guestSetHalf(rdram, skipRecord + 6, 30);
+        if (++skipRefreshes % 60 == 0) traceRecord(rdram, "refresh");
+        return;
+    }
+    // Still ours by text but no longer active: the queue dropped it (1B4450 overlap,
+    // 1B4A20/1B4A60 clear). It is created again below.
+    if (skipRecord && text == skipText && skipLosses++ % 60 == 0) traceRecord(rdram, "lost");
+    if (skipRecordOurs(rdram)) guestSetHalf(rdram, skipRecord, 0);   // the old text, replaced below
+    skipText = text;
+    skipRecord = createText(rdram, ctx, runtime, Margin, Margin, 30, size, text);
+    skipRefreshes = 0;
+    if (skipRecord) traceRecord(rdram, "created");
+    else if (skipRefusals++ % 60 == 0) traceRefusal(rdram, GPR_U32(ctx, 29), Margin, size, text);
+}
+// Scenario openings such as "Outbreak" are not in-engine cutscenes but a movie
+// played during the scenario transition (3243D5 movie active, 4BADF8 transition)
+// by o2 603C20; the 4BAE0E mask stays 0 there. Start sends 681CD0, a group-6
+// type-1 notice carrying the sender's slot, and its receiver 681D20 ORs 1 << slot
+// into 4BAE9B: a per-player vote mask. Checked once per network tick (1C72F0 runs
+// every frame online in any game state): while that movie plays, show the votes
+// whose bits were set after it started. With verboseLogs, every change of the
+// related bytes is logged as a monitor line.
+void skipMonitor(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    static std::array<uint8_t, 11> seen{};
+    static bool primed = false, movie = false;
+    static uint8_t baseline = 0, shown = 0;
+    static unsigned lines = 0;
+    const std::array<uint8_t, 11> now{rdram[SkipMask], rdram[0x38ECA0], rdram[0x38ECA1], rdram[0x38ECCF],
+        rdram[0x3243D5], rdram[0x3243FC], rdram[0x4BAE0C], rdram[0x4BADF8], rdram[0x4BAE32],
+        uint8_t((guestHalf(rdram, 0x324300) & 0x8000) ? 1 : 0), rdram[0x4BAE9B]};
+    if ((!primed || now != seen) && lines < 600 && claimOnline(rdram)) {
+        ++lines;
+        skipTrace("monitor mask=%02x cutscene=%d/%d mode=%u movie=%u/%u movie-done=%u transition=%u participants=%u "
+                  "start=%u movie-votes=%02x frame=%u end=%u room=%u", now[0], int8_t(now[1]), int8_t(now[2]), now[3],
+                  now[4], now[5], now[6], now[7], now[8], now[9], now[10], guestHalf(rdram, 0x38ECA8),
+                  guestHalf(rdram, 0x38ECB0), guestHalf(rdram, 0x3243DC));
+    }
+    seen = now; primed = true;
+    const bool opening = claimOnline(rdram) && rdram[0x3243D5] && rdram[0x4BADF8];
+    if (opening && !movie) baseline = rdram[0x4BAE9B];    // bits already set are not votes for this movie
+    movie = opening;
+    const uint8_t voters = opening ? uint8_t(rdram[0x4BAE9B] & ~baseline & 0x0F) : 0;
+    if (voters != shown) {
+        skipTrace("opening movie votes %02x (baseline %02x)", voters, baseline);
+        shown = voters;
+    }
+    if (voters) displayVotes(rdram, ctx, runtime, voters);
+    else if (skipRecord && !rdram[0x38ECA1]) {       // not while the cutscene path shows its own
+        traceRecord(rdram, "hidden (opening movie over or no votes)");
+        hideSkipVotes(rdram);
+    }
 }
 void nativeEventSend(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
     if(GPR_U32(ctx,6)==1 && claimOnline(rdram)) {
@@ -662,6 +915,8 @@ void install(PS2Runtime& runtime) {
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x63ABB0u,nativeEnemyPublish);
     // Item/door claims: the host's reply (o8, overlay id 10) is sent at once.
     runtime.registerOverlayFunction(0x810000u,0x336F574Du,4u,10u,0x8106D0u,nativeClaimReply);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x5F1A00u,nativeSkipVote);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x5EE260u,nativeCutsceneTick);
     runtime.registerOverlayFunction(0x810000u,0x336F574Du,4u,10u,0x814720u,networkScenarioState);
     runtime.registerOverlayFunction(0x570000u, 0x336F574Du, 4u, 4u, 0x5F8280u, nativeNetworkDisplay);
     runtime.registerOverlayFunction(0x570000u, 0x336F574Du, 4u, 4u, 0x5809B0u, nativePasswordPoll);
