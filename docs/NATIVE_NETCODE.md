@@ -356,6 +356,14 @@ duplication, with separate sequence/reordering checks; their results measure the
 Internet gameplay guarantee. `tools/netcode_lab/udp_impairment.py` supplies a
 loopback-only real-client gameplay proxy with dynamically adjustable profiles.
 Keep bootstrap direct: its login protocol advertises its actual service port.
+To impair only one client of a server hosted on the same PC, start that client
+with `OUTBREAK_TEST_UDP_RELAY=9091:19091` and the proxy with `--port 19091:9091`.
+The native transport then switches to loopback and sends that client's
+game-service UDP (original and REO2) to the proxy. It presents the replies as
+coming from the server's game port, so the original SDK peer check still
+passes. Bootstrap, APP and HTTP stay direct. The variable is deliberately not
+`REO_*`, because the launcher strips those, so it reaches only a game whose
+launcher inherited it.
 
 The mixed fallback run preceded the lifetime-only ownership fix; all final
 enhanced runs use the fixed binaries.
