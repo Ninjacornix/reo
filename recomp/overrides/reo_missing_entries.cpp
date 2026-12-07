@@ -89,7 +89,11 @@ void sub_001C6C10_0x1c6c10(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_006647F0_0x6647f0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_0067ED50_0x67ed50(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_006651F0_0x6651f0(uint8_t*, R5900Context*, PS2Runtime*);
-void o2_00678130_0x678130(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_00678BD0_0x678bd0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_00679070_0x679070(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_0067A200_0x67a200(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_0067A490_0x67a490(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_0067A6D0_0x67a6d0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001AFDD0_0x1afdd0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001B0240_0x1b0240(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_006BBBA0_0x6bbba0(uint8_t*, R5900Context*, PS2Runtime*);
@@ -212,37 +216,23 @@ __attribute__((format(printf, 1, 2))) void remoteTrace(const char* format, ...) 
     va_end(args);
     std::fprintf(stderr, "[REMOTE-PLAYER] t_us=%llu %s\n", (unsigned long long)reo_network::native::nowUs(), line);
 }
-constexpr uint32_t GuestReturn = 0x01ff0ff0;
-// Calls a one-argument guest function from a hook; the interrupted context and the
-// guest stack window it used are restored afterwards (as enemy_sync.cpp's Calls does).
-bool guestCall(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t function, uint32_t a0) {
-    const uint32_t sp = GPR_U32(ctx, 29);
-    constexpr uint32_t Window = 4096;
-    if (sp < 0x100000u + Window || sp > 0x2000000u || (sp & 15) || !runtime->hasFunction(function)) return false;
-    const uint32_t bottom = sp - Window;
-    std::vector<uint8_t> stack(rdram + bottom, rdram + bottom + Window);
-    const R5900Context saved = *ctx;
-    SET_GPR_U32(ctx, 29, sp - 512); SET_GPR_U32(ctx, 31, GuestReturn); SET_GPR_U32(ctx, 4, a0);
-    ctx->pc = function;
-    runtime->lookupFunction(function)(rdram, ctx, runtime);
-    const bool returned = ctx->pc == GuestReturn || ctx->pc == function;
-    std::memcpy(rdram + bottom, stack.data(), Window);
-    *ctx = saved;
-    return returned;
-}
 // Remote aiming (the other screen never showed a player aiming, only single shots).
 //  - The sender's state-record filter 6651F0 drops raising (2.0/2.1) and lowering
 //    (2.7): only shots and other weapon steps (2.2, 2.8, ...) were ever sent.
 //  - On the other screen a remote player's action handlers never run (66B500 skips
-//    them online), only its motion steps (678130, action 2's entry in the 712C10
-//    table). After a shot, reload or empty click those steps send the local player
-//    and NPCs back to the aim loop (2.1) but lower a remote player's weapon (2.7)
-//    (e.g. 678BD0 at 678EB4), since nothing tells them the shooter still aims.
+//    them online), only its motion steps (action 2's entry in the 712C10 table,
+//    678130, jumps through 713040 to one function per substate). After a shot,
+//    reload or empty click the steps 678BD0 (2.2), 679070 (2.3), 67A200 (2.8),
+//    67A490 (2.9) and 67A6D0 (2.10) send the local player and NPCs back to the aim
+//    loop (2.1) but lower a remote player's weapon (2.7) (e.g. 678BD0 at 678EB4),
+//    since nothing tells them the shooter still aims.
 // So the sender now also sends raising and lowering (old builds then show both
 // too), and while a remote player's last state record says action 2 other than
-// 2.7, a motion step that lowers its weapon returns it to the aim loop instead,
-// exactly as it does for the local player (state 2.1.0.0, then 667370).
-constexpr uint32_t SetActionMotion = 0x667370;
+// 2.7, a step that lowers its weapon returns it to the aim loop instead, exactly as
+// it does for the local player: state 2.1.0.0, then what 667370 does (the action's
+// start position D94..D9C and yaw DA0). Those steps are separate functions that
+// 678130 reaches with a table jump, which leaves 678130 for the dispatcher, so they
+// are hooked themselves (v31 hooked 678130 and never saw a shot end).
 std::array<bool, 4> remoteAim{};
 void nativeStateSendFilter(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     const uint32_t actor = GPR_U32(ctx, 4), returnPc = GPR_U32(ctx, 31);
@@ -309,17 +299,19 @@ void nativeMotionReceive(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
         std::memcpy(remoteSeen[slot].data(), s, 4); remoteSeenValid[slot] = true;
     }
 }
-void nativeAimMotion(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+template<void (*Original)(uint8_t*, R5900Context*, PS2Runtime*)>
+void nativeAimStep(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     const uint32_t actor = GPR_U32(ctx, 4), returnPc = GPR_U32(ctx, 31);
     unsigned slot = 0;
     const bool remote = remotePlayer(rdram, actor, slot) && !rdram[actor + 2];
     const uint8_t sub = rdram[actor + 9];
-    o2_00678130_0x678130(rdram, ctx, runtime);
+    Original(rdram, ctx, runtime);
     if (!remote || !remoteAim[slot] || ctx->pc != returnPc || sub == 7 ||
         rdram[actor + 8] != 2 || rdram[actor + 9] != 7 || rdram[actor + 10] != 0) return;
     rdram[actor + 9] = 1; rdram[actor + 10] = 0; rdram[actor + 11] = 0;
-    const bool called = guestCall(rdram, ctx, runtime, SetActionMotion, actor);
-    remoteTrace("slot=%u aim kept after 2.%u (motion %s)", slot, sub, called ? "set" : "call failed");
+    std::memcpy(rdram + actor + 0xD94, rdram + actor + 0x38, 12);   // 667370
+    std::memcpy(rdram + actor + 0xDA0, rdram + actor + 0x92, 2);
+    remoteTrace("slot=%u aim kept after 2.%u", slot, sub);
 }
 // Cutscene skip votes. Online, Start held inside a cutscene's middle window (frame
 // >= 32 and >= 32 before its end) makes 5EFC40, the last of the sixteen 70C550
@@ -338,6 +330,7 @@ void nativeAimMotion(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
 // verboseLogs) trace the window, Start, each 5F1A00 outcome and the text record.
 constexpr uint32_t SkipMask = 0x4BAE0E, ControllerPointer = 0x7434C8, CutsceneController = 0x38ECA0;
 constexpr uint32_t TextCreate = 0x1B48E0, TextSlots = 0x3151D0, SkipPad = 0x324300;
+constexpr uint32_t GuestReturn = 0x01ff0ff0;
 unsigned skipVoters = 0;
 uint32_t skipRecord = 0;          // our text record, 0 when none
 std::string skipText;
@@ -908,7 +901,11 @@ void install(PS2Runtime& runtime) {
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x6647F0u,nativeMotionCorrection);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x67ED50u,nativeMotionReceive);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x6651F0u,nativeStateSendFilter);
-    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x678130u,nativeAimMotion);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x678BD0u,nativeAimStep<o2_00678BD0_0x678bd0>);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x679070u,nativeAimStep<o2_00679070_0x679070>);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x67A200u,nativeAimStep<o2_0067A200_0x67a200>);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x67A490u,nativeAimStep<o2_0067A490_0x67a490>);
+    runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x67A6D0u,nativeAimStep<o2_0067A6D0_0x67a6d0>);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x6BBBA0u,nativeEnemyUpdate);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x65E4A0u,nativeEnemyIntegrate);
     runtime.registerOverlayFunction(0x570000u,0x336F574Du,4u,3u,0x63ACA0u,nativeEnemyReceive);
