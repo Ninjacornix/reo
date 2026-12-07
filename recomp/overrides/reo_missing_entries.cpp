@@ -10,6 +10,7 @@
 #include "../../network/native/automatic_account.h"
 #include "../../network/native/game_netcode.h"
 #include "../../network/native/enemy_sync.h"
+#include "reo_model_guard.h"
 #include <algorithm>
 #include <array>
 #include <cstdarg>
@@ -85,6 +86,7 @@ void sub_001DF99C_0x1df99c(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001EA000_0x1ea000(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001C8850_0x1c8850(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001C72F0_0x1c72f0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_00193260_0x193260(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001C6C10_0x1c6c10(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_006647F0_0x6647f0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_0067ED50_0x67ed50(uint8_t*, R5900Context*, PS2Runtime*);
@@ -895,6 +897,7 @@ void networkScenarioState(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) 
 // Call after all generated (and overlay) registration.
 void install(PS2Runtime& runtime) {
     runtime.registerFunction(0x1C72F0, nativeReliableSend);
+    runtime.registerFunction(0x193260, reo_model_guard::modelTree<sub_00193260_0x193260>);
     runtime.registerFunction(0x1C6C10, nativeSendPartition);
     runtime.registerFunction(0x1AFDD0,nativeEventSend);
     runtime.registerFunction(0x1B0240,nativeRoomOwner);
