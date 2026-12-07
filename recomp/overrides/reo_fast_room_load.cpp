@@ -22,6 +22,39 @@
 // ReadNw 1843A0, blocking callers 1353E0/135560/134B20/135700/153C80/153D20. Its
 // other ReadNw callers poll across updates (138F50, o1 590650) and keep the
 // original read; File #1's 1D3DC0 has no File #2 counterpart.
+//
+// Instant room change (REO_INSTANT_ROOM_CHANGE=0 disables). A room change is the
+// scenario phase 3 handler (File #1 5FEF40 / File #2 619DF0 in the gameplay
+// overlay, id 3; phase byte 4BADD0 / 4DB390, step at +1), one step per update:
+//   0 starts a fade to black (1BB5C0 / 146E20, 32 updates, halved at 30 Hz);
+//   1 waits until the fade reports done (status 0x63);
+//   2-4 tear the old room down and load the new one (the only real work);
+//   3 also prepares the room's name (6DE590 / 70DCE0, map mode) and forces a frame
+//     (1BAAF0(1) / 146340(1): draw the UI and the fade, wait for the display,
+//     present) so the name shows during the load; the room script loader (1D0C80 /
+//     158A00) forces one more after a debug text;
+//   5 jumps to 7, which starts a fade from black (1BB650 / 146EB0, 120 updates,
+//     ~2 s) and resumes play.
+// Steps 5 and 6 only pass updates; no step waits for anything but the fade. With
+// fast member reads the whole change costs ~0.1-0.3 s of CPU (mostly mesh readers
+// and the token heap) but took ~3 s on screen: 16 updates of fade, ~8 one-update
+// steps behind a black screen with the name, then 60 updates of fade back.
+// The fade record (316650 / 2F5190: +0 phase, +4 status, +0xC level 0..1) is drawn
+// with alpha 255 * level; its update (1BB480 / 146CE0) runs once per update. Here:
+//   - the fade to black ends at once (the held state its own update reaches), so
+//     step 1 passes, and every step runs again in the same update while the step
+//     advances: the whole change is one update. A step whose callee leaves through
+//     the dispatcher is continued in place, as the dispatcher would;
+//   - inside that update no frame is forced, so nothing is presented mid-load: the
+//     last frame of the old room stays on screen while the update works, and the
+//     name (also left empty) never shows;
+//   - the fade from black is replaced by full black held until one gameplay update
+//     has run (scenario dispatcher 5FE440 / 6191B0 in the play phase), so camera and
+//     actors are placed when the new room is first drawn, at full brightness: one
+//     black frame;
+//   - the raw mesh readers that the model converter calls for every primitive and
+//     vertex (quadratic walks) run natively (see below).
+// Network and gameplay state are untouched: play resumes in step 7 as before.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "reo_hw_bridge.h"
@@ -39,10 +72,46 @@
 void sub_001843A0_0x1843a0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001576A0_0x1576a0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001E79A0_0x1e79a0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_00619DF0_0x619df0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_006191B0_0x6191b0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_0070DCE0_0x70dce0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_00146340_0x146340(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_00146CE0_0x146ce0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_00146E20_0x146e20(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_00146EB0_0x146eb0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001D5F70_0x1d5f70(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001D6020_0x1d6020(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001D60E0_0x1d60e0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001D62E0_0x1d62e0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001D6340_0x1d6340(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001DC5B0_0x1dc5b0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_00158A00_0x158a00(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_0015F110_0x15f110(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_0015F590_0x15f590(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_0015F7A0_0x15f7a0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_0015F810_0x15f810(uint8_t*, R5900Context*, PS2Runtime*);
 #else
 void sub_001297A0_0x1297a0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001CFAA0_0x1cfaa0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001A5B40_0x1a5b40(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_005FEF40_0x5fef40(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_005FE440_0x5fe440(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_006DE590_0x6de590(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001BAAF0_0x1baaf0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001BB480_0x1bb480(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001BB5C0_0x1bb5c0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001BB650_0x1bb650(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A3930_0x1a3930(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A39E0_0x1a39e0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A3AA0_0x1a3aa0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A3CA0_0x1a3ca0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A3D00_0x1a3d00(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_0018DCB0_0x18dcb0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001D0C80_0x1d0c80(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A0F70_0x1a0f70(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A13F0_0x1a13f0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A1600_0x1a1600(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001A1670_0x1a1670(uint8_t*, R5900Context*, PS2Runtime*);
 #endif
 
 namespace reo_fast_room_load {
@@ -317,6 +386,366 @@ void nativeOverlapMove(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     std::memmove(rdram + to, rdram + from, static_cast<size_t>(bytes));
     ctx->pc = GPR_U32(ctx, 31);
 }
+
+// Instant room change (see the header).
+#if defined(REO_GAME_FILE2)
+constexpr uint32_t OverlayBase = 0x58D000;
+constexpr uint32_t RoomChangeEntry = 0x619DF0, RoomTitleEntry = 0x70DCE0, ScenarioDispatchEntry = 0x6191B0;
+constexpr uint32_t FadeToColourEntry = 0x146E20, FadeFromColourEntry = 0x146EB0, FadeUpdateEntry = 0x146CE0;
+constexpr uint32_t FrameBoundariesEntry = 0x146340;
+constexpr auto OriginalRoomChange = o2_00619DF0_0x619df0;
+constexpr auto OriginalScenarioDispatch = o2_006191B0_0x6191b0;
+constexpr auto OriginalRoomTitle = o2_0070DCE0_0x70dce0;
+constexpr auto OriginalFadeToColour = sub_00146E20_0x146e20;
+constexpr auto OriginalFadeFromColour = sub_00146EB0_0x146eb0;
+constexpr auto OriginalFadeUpdate = sub_00146CE0_0x146ce0;
+constexpr auto OriginalFrameBoundaries = sub_00146340_0x146340;
+constexpr uint32_t FadeOutReturn = 0x619E4C, RoomTitleReturn = 0x619F3C, FadeInReturn = 0x619FBC;
+constexpr uint32_t ScreenFade = 0x2F5190, ScenarioPhase = 0x4DB390, TimedMessage = 0x7B6A70;
+// Raw mesh readers (exact matches of File #1's 1A3930..1A3D00).
+constexpr uint32_t MeshIndexCountEntry = 0x1D5F70, MeshHighBitEntry = 0x1D6020, MeshIndexEntry = 0x1D60E0,
+                   SkinCountEntry = 0x1D62E0, SkinPairEntry = 0x1D6340;
+constexpr auto OriginalMeshIndexCount = sub_001D5F70_0x1d5f70;
+constexpr auto OriginalMeshHighBit = sub_001D6020_0x1d6020;
+constexpr auto OriginalMeshIndex = sub_001D60E0_0x1d60e0;
+constexpr auto OriginalSkinCount = sub_001D62E0_0x1d62e0;
+constexpr auto OriginalSkinPair = sub_001D6340_0x1d6340;
+// Measured during a room change (test logs only).
+constexpr uint32_t CompactEntry = 0x1DC5B0, RoomScriptEntry = 0x158A00, TokenAllocEntry = 0x15F110,
+                   TokenCompactEntry = 0x15F590, TokenFreeSlotEntry = 0x15F7A0, TokenLinkEntry = 0x15F810;
+constexpr auto OriginalCompact = sub_001DC5B0_0x1dc5b0;
+constexpr auto OriginalRoomScript = sub_00158A00_0x158a00;
+constexpr auto OriginalTokenAlloc = sub_0015F110_0x15f110;
+constexpr auto OriginalTokenCompact = sub_0015F590_0x15f590;
+constexpr auto OriginalTokenFreeSlot = sub_0015F7A0_0x15f7a0;
+constexpr auto OriginalTokenLink = sub_0015F810_0x15f810;
+#else
+constexpr uint32_t OverlayBase = 0x570000;
+constexpr uint32_t RoomChangeEntry = 0x5FEF40, RoomTitleEntry = 0x6DE590, ScenarioDispatchEntry = 0x5FE440;
+constexpr uint32_t FadeToColourEntry = 0x1BB5C0, FadeFromColourEntry = 0x1BB650, FadeUpdateEntry = 0x1BB480;
+constexpr uint32_t FrameBoundariesEntry = 0x1BAAF0;
+constexpr auto OriginalRoomChange = o2_005FEF40_0x5fef40;
+constexpr auto OriginalScenarioDispatch = o2_005FE440_0x5fe440;
+constexpr auto OriginalRoomTitle = o2_006DE590_0x6de590;
+constexpr auto OriginalFadeToColour = sub_001BB5C0_0x1bb5c0;
+constexpr auto OriginalFadeFromColour = sub_001BB650_0x1bb650;
+constexpr auto OriginalFadeUpdate = sub_001BB480_0x1bb480;
+constexpr auto OriginalFrameBoundaries = sub_001BAAF0_0x1baaf0;
+constexpr uint32_t FadeOutReturn = 0x5FEF9C, RoomTitleReturn = 0x5FF08C, FadeInReturn = 0x5FF10C;
+constexpr uint32_t ScreenFade = 0x316650, ScenarioPhase = 0x4BADD0, TimedMessage = 0x755C90;
+constexpr uint32_t MeshIndexCountEntry = 0x1A3930, MeshHighBitEntry = 0x1A39E0, MeshIndexEntry = 0x1A3AA0,
+                   SkinCountEntry = 0x1A3CA0, SkinPairEntry = 0x1A3D00;
+constexpr auto OriginalMeshIndexCount = sub_001A3930_0x1a3930;
+constexpr auto OriginalMeshHighBit = sub_001A39E0_0x1a39e0;
+constexpr auto OriginalMeshIndex = sub_001A3AA0_0x1a3aa0;
+constexpr auto OriginalSkinCount = sub_001A3CA0_0x1a3ca0;
+constexpr auto OriginalSkinPair = sub_001A3D00_0x1a3d00;
+constexpr uint32_t CompactEntry = 0x18DCB0, RoomScriptEntry = 0x1D0C80, TokenAllocEntry = 0x1A0F70,
+                   TokenCompactEntry = 0x1A13F0, TokenFreeSlotEntry = 0x1A1600, TokenLinkEntry = 0x1A1670;
+constexpr auto OriginalCompact = sub_0018DCB0_0x18dcb0;
+constexpr auto OriginalRoomScript = sub_001D0C80_0x1d0c80;
+constexpr auto OriginalTokenAlloc = sub_001A0F70_0x1a0f70;
+constexpr auto OriginalTokenCompact = sub_001A13F0_0x1a13f0;
+constexpr auto OriginalTokenFreeSlot = sub_001A1600_0x1a1600;
+constexpr auto OriginalTokenLink = sub_001A1670_0x1a1670;
+#endif
+constexpr uint32_t OverlayMagic = 0x336F574Du, GameplayOverlay = 3;
+constexpr uint8_t RoomChangePhase = 3, PlayPhase = 2;
+constexpr uint32_t FadeDone = 0x63;   // phase/status the fade's own update leaves when it ends
+constexpr uint32_t TitleText = 0x28, TitleSecondText = 0x68;   // timed message work strings
+constexpr unsigned RevealFallbackUpdates = 4;   // fade updates before the black is removed regardless
+
+bool instantRoomChange() {
+    static const bool value = [] {
+        const char* setting = std::getenv("REO_INSTANT_ROOM_CHANGE");
+        return !(setting && std::strcmp(setting, "0") == 0);
+    }();
+    return value;
+}
+uint32_t guestWord(const uint8_t* rdram, uint32_t at) { uint32_t v; std::memcpy(&v, rdram + at, 4); return v; }
+float guestFloat(const uint8_t* rdram, uint32_t at) { float v; std::memcpy(&v, rdram + at, 4); return v; }
+void setGuestWord(uint8_t* rdram, uint32_t at, uint32_t v) { std::memcpy(rdram + at, &v, 4); }
+void setGuestFloat(uint8_t* rdram, uint32_t at, float v) { std::memcpy(rdram + at, &v, 4); }
+bool gameplayOverlay(const uint8_t* rdram) {
+    return guestWord(rdram, OverlayBase) == OverlayMagic && guestWord(rdram, OverlayBase + 4) == GameplayOverlay;
+}
+bool roomChanging(const uint8_t* rdram) { return gameplayOverlay(rdram) && rdram[ScenarioPhase] == RoomChangePhase; }
+// Full black, held: the state the fade's own update leaves after a fade to black.
+void holdBlack(uint8_t* rdram) {
+    rdram[ScreenFade] = uint8_t(FadeDone);
+    setGuestWord(rdram, ScreenFade + 4, FadeDone);
+    setGuestFloat(rdram, ScreenFade + 0xC, 1.0f);
+}
+bool heldBlack(const uint8_t* rdram) {
+    return rdram[ScreenFade] == FadeDone && guestWord(rdram, ScreenFade + 4) == FadeDone &&
+           guestFloat(rdram, ScreenFade + 0xC) == 1.0f;
+}
+
+// Per-room-change measurements (test logs only): calls and time of the routines
+// that the change's update spends its CPU in.
+enum Measured { MeasureFrames, MeasureMesh, MeasureSkin, MeasureCompact, MeasureRoomScript, MeasureTokenAlloc,
+                MeasureTokenCompact, MeasureTokenFreeSlot, MeasureTokenLink, MeasureCount };
+constexpr const char* MeasuredNames[MeasureCount] = {"frames-skipped", "mesh", "skin", "compact", "room-script",
+                                                     "token-alloc", "token-compact", "token-free-slot", "token-link"};
+struct Measure { uint64_t calls = 0; double ms = 0; };
+std::array<Measure, MeasureCount> measures{};
+bool measuring = false;    // inside the room change's update, with test logs on
+bool changeActive = false; // inside the room change's update
+bool revealPending = false;
+unsigned revealFallback = 0;
+std::chrono::steady_clock::time_point roomChangeStart{};
+struct Timed {
+    Measured what; bool on; std::chrono::steady_clock::time_point begin;
+    explicit Timed(Measured w) : what(w), on(measuring) { if (on) begin = std::chrono::steady_clock::now(); }
+    ~Timed() {
+        if (!on) return;
+        measures[what].ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+        ++measures[what].calls;
+    }
+};
+template <Measured What, void (*Original)(uint8_t*, R5900Context*, PS2Runtime*)>
+void measured(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    Timed timed(What);
+    Original(rdram, ctx, runtime);
+}
+
+// Fade to black of step 0: ends at once, so step 1 passes in the same update.
+void nativeFadeToColour(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    const uint32_t returnPc = GPR_U32(ctx, 31);
+    OriginalFadeToColour(rdram, ctx, runtime);
+    if (returnPc != FadeOutReturn || ctx->pc != returnPc || !roomChanging(rdram)) return;
+    holdBlack(rdram);
+}
+// The room's name (step 3): its text stays empty, so it is never drawn.
+void nativeRoomTitle(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    const uint32_t returnPc = GPR_U32(ctx, 31);
+    OriginalRoomTitle(rdram, ctx, runtime);
+    if (returnPc != RoomTitleReturn || ctx->pc != returnPc || !roomChanging(rdram)) return;
+    rdram[TimedMessage + TitleText] = 0;
+    rdram[TimedMessage + TitleSecondText] = 0;
+}
+// 1BAAF0 / 146340 (a0 = n): n forced frame boundaries (19F6C0: draw the UI and the
+// fade, wait for the previous frame and the display, present), then records the
+// vblank counter. Loading calls it to present its screen mid-load: the room's name
+// (6DE590) and a debug text after the room script (1D0C80). Inside the room change's
+// update no frame is forced (n = 0): nothing is presented until the change is done,
+// so the last frame of the old room stays on screen, and no display wait is spent.
+void nativeFrameBoundaries(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    if (changeActive && int32_t(GPR_U32(ctx, 4)) > 0) {
+        measures[MeasureFrames].calls += GPR_U32(ctx, 4);
+        SET_GPR_U32(ctx, 4, 0);
+    }
+    OriginalFrameBoundaries(rdram, ctx, runtime);
+}
+// Fade from black of step 7 (120 updates): full black held until one gameplay update
+// has run (camera and actors placed in the new room), then the new room at full
+// brightness. That is the change's own update's frame: one black frame.
+void nativeFadeFromColour(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    const uint32_t returnPc = GPR_U32(ctx, 31);
+    OriginalFadeFromColour(rdram, ctx, runtime);
+    // Step 7 sets the play phase (5FF5D0 / 61A480) only after this call.
+    if (returnPc != FadeInReturn || ctx->pc != returnPc || !roomChanging(rdram)) return;
+    holdBlack(rdram);
+    revealPending = true;
+    revealFallback = RevealFallbackUpdates;
+}
+void reveal(uint8_t* rdram, const char* why) {
+    revealPending = false;
+    if (!heldBlack(rdram)) return;   // something else started a fade since: leave it
+    rdram[ScreenFade] = 0;           // as a finished fade from black: clear, done
+    setGuestWord(rdram, ScreenFade + 4, FadeDone);
+    setGuestFloat(rdram, ScreenFade + 0xC, 0.0f);
+    if (verbose()) {
+        const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - roomChangeStart).count();
+        std::fprintf(stderr, "[ROOM-CHANGE] new room shown %.0f ms after the change started (%s)\n", ms, why);
+    }
+}
+// The scenario dispatcher (5FE440 / 6191B0, once per update): the first update that
+// runs the play phase after a room change shows the new room.
+void nativeScenarioDispatch(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    const uint32_t returnPc = GPR_U32(ctx, 31);
+    const uint8_t phase = rdram[ScenarioPhase];
+    OriginalScenarioDispatch(rdram, ctx, runtime);
+    if (revealPending && phase == PlayPhase && ctx->pc == returnPc) reveal(rdram, "after one gameplay update");
+}
+// The fade's own update: a fallback, should the dispatcher not report a play update.
+void nativeFadeUpdate(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    OriginalFadeUpdate(rdram, ctx, runtime);
+    if (revealPending && revealFallback && --revealFallback == 0) reveal(rdram, "fallback");
+}
+// The whole change in one update: while a call advances the step, the handler runs
+// again (steps 5 and 6 only count updates; step 1 only waits for the fade). A step
+// whose callee leaves through the dispatcher (a computed jump) is continued here the
+// way the dispatcher would (lookupFunction(pc) until it returns to the caller).
+void nativeRoomChange(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    const R5900Context entry = *ctx;
+    const uint32_t returnPc = GPR_U32(ctx, 31);
+    const bool log = verbose();
+    char timings[200] = "";
+    size_t used = 0;
+    if (int8_t(rdram[ScenarioPhase + 1]) == 0) {
+        roomChangeStart = std::chrono::steady_clock::now();
+        measures = {};
+    }
+    changeActive = true;
+    measuring = log;
+    for (unsigned call = 0; call < 10; ++call) {
+        const int8_t before = int8_t(rdram[ScenarioPhase + 1]);
+        const auto begin = std::chrono::steady_clock::now();
+        if (call) *ctx = entry;
+        OriginalRoomChange(rdram, ctx, runtime);
+        unsigned resumed = 0;
+        while (ctx->pc != returnPc && ctx->pc != 0 && resumed < 1000000) {
+            if (!resumed && log) std::fprintf(stderr, "[ROOM-CHANGE] step %d left through %08x; continued here\n",
+                                              int(before), ctx->pc);
+            runtime->lookupFunction(ctx->pc)(rdram, ctx, runtime);
+            ++resumed;
+        }
+        if (log && used < sizeof(timings) - 24) {
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+            used += size_t(std::snprintf(timings + used, sizeof(timings) - used, " %d:%.1f", int(before), ms));
+        }
+        if (ctx->pc != returnPc || !roomChanging(rdram)) break;   // play resumed (step 7), or left
+        if (int8_t(rdram[ScenarioPhase + 1]) == before) break;   // a step that waits (a fade not ours)
+    }
+    changeActive = false;
+    measuring = false;
+    if (!log) return;
+    std::fprintf(stderr, "[ROOM-CHANGE] steps (step:ms)%s -> phase %u step %d\n", timings, rdram[ScenarioPhase],
+                 int(int8_t(rdram[ScenarioPhase + 1])));
+    char detail[400] = "";
+    size_t at = 0;
+    for (unsigned i = 0; i < MeasureCount && at < sizeof(detail) - 48; ++i)
+        if (measures[i].calls)
+            at += size_t(std::snprintf(detail + at, sizeof(detail) - at, " %s=%llu/%.1fms", MeasuredNames[i],
+                                       (unsigned long long)measures[i].calls, measures[i].ms));
+    std::fprintf(stderr, "[ROOM-CHANGE] spent (calls/ms):%s\n", detail);
+}
+
+// Raw mesh readers (1A3930..1A3D00 / 1D5F70..1D6340). A raw model holds chunks
+// (base +4 count, first at base +0xC, each advanced by its +8 size); 1A35F0 finds the
+// first chunk of a type. Type 5 holds groups (count at chunk +4, each advanced by +8
+// size from chunk +0xC) of primitives (from group +0xC: header word, low 31 bits =
+// index count, bit 31 a flag, then the indices). Type 0xC0000 holds skinned vertices
+// from chunk +0xC (word = pair count, then 8-byte pairs). Every query walks from the
+// first record to the one asked for, and the model converter asks for each primitive
+// and index in turn, so a model costs quadratic walks; in recompiled code that was
+// most of a room change. These are the same walks, natively, with the same 32-bit
+// arithmetic and results. Anything outside ordinary RAM, or a negative ordinal (whose
+// original result is a leftover register), runs the original instead.
+struct Guest {
+    const uint8_t* rdram;
+    bool ok = true;
+    uint32_t word(uint32_t address) {
+        uint32_t offset = 0;
+        if (!ok || !ramRange(address, 4, offset)) { ok = false; return 0; }
+        uint32_t v; std::memcpy(&v, rdram + offset, 4); return v;
+    }
+};
+constexpr uint32_t WalkLimit = 0x100000;   // a longer walk is left to the original
+// 1A35F0(base, type, 0): the first chunk of the type, or 0.
+uint32_t findChunk(Guest& g, uint32_t base, uint32_t type) {
+    const int32_t count = int32_t(g.word(base + 4));
+    if (count > int32_t(WalkLimit)) { g.ok = false; return 0; }
+    uint32_t chunk = base + 0xC;
+    for (int32_t i = 0; i < count && g.ok; ++i) {
+        if (g.word(chunk) == type) return chunk;
+        chunk += g.word(chunk + 8);
+    }
+    return 0;
+}
+// The group's first primitive, or 0 when the original returns -1 (no type 5 chunk,
+// or more groups asked for than the chunk has).
+uint32_t firstPrimitive(Guest& g, uint32_t base, int64_t group) {
+    const uint32_t chunk = findChunk(g, base, 5);
+    if (!chunk || !g.ok) return 0;
+    if (int64_t(int32_t(g.word(chunk + 4))) < group) return 0;   // 1A36A0's count gate (equality allowed)
+    uint32_t record = chunk + 0xC;
+    if (group > int64_t(WalkLimit)) { g.ok = false; return 0; }
+    for (int64_t i = 0; i < group && g.ok; ++i) record += g.word(record + 8);
+    return record + 0xC;
+}
+uint32_t skipPrimitives(Guest& g, uint32_t primitive, int64_t count) {
+    if (count > int64_t(WalkLimit)) { g.ok = false; return primitive; }
+    for (int64_t i = 0; i < count && g.ok; ++i) primitive += 4 + ((g.word(primitive) & 0x7FFFFFFFu) << 2);
+    return primitive;
+}
+uint32_t skipVertices(Guest& g, uint32_t vertex, int64_t count) {
+    if (count > int64_t(WalkLimit)) { g.ok = false; return vertex; }
+    for (int64_t i = 0; i < count && g.ok; ++i) vertex += 4 + (g.word(vertex) << 3);
+    return vertex;
+}
+template <typename Fn>
+void meshQuery(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, Measured what,
+               void (*original)(uint8_t*, R5900Context*, PS2Runtime*), Fn query) {
+    Timed timed(what);
+    Guest g{rdram};
+    uint64_t result = 0;
+    if (!query(g, result) || !g.ok) { original(rdram, ctx, runtime); return; }
+    SET_GPR_U64(ctx, 2, result);
+    ctx->pc = GPR_U32(ctx, 31);
+}
+constexpr uint64_t MinusOne = ~uint64_t(0);
+uint64_t signExtend(uint32_t v) { return uint64_t(int64_t(int32_t(v))); }
+// 1A3930(base, group, ordinal): index count (low 31 bits) of the primitive.
+void nativeMeshIndexCount(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    meshQuery(rdram, ctx, runtime, MeasureMesh, OriginalMeshIndexCount, [&](Guest& g, uint64_t& out) {
+        const int64_t group = GPR_S64(ctx, 5), ordinal = GPR_S64(ctx, 6);
+        if (ordinal < 0) return false;
+        const uint32_t first = firstPrimitive(g, GPR_U32(ctx, 4), group);
+        if (!first) { out = MinusOne; return true; }
+        out = g.word(skipPrimitives(g, first, ordinal)) & 0x7FFFFFFFu;
+        return true;
+    });
+}
+// 1A39E0(base, group, ordinal): 1 when the primitive's bit 31 is set.
+void nativeMeshHighBit(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    meshQuery(rdram, ctx, runtime, MeasureMesh, OriginalMeshHighBit, [&](Guest& g, uint64_t& out) {
+        const int64_t group = GPR_S64(ctx, 5), ordinal = GPR_S64(ctx, 6);
+        if (ordinal < 0) return false;
+        const uint32_t first = firstPrimitive(g, GPR_U32(ctx, 4), group);
+        if (!first) { out = MinusOne; return true; }
+        out = (g.word(skipPrimitives(g, first, ordinal)) & 0x80000000u) ? 1 : 0;
+        return true;
+    });
+}
+// 1A3AA0(base, group, ordinal, index): the primitive's index entry, or -1 when the
+// signed index is not below its count (a negative ordinal reads the first primitive).
+void nativeMeshIndex(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    meshQuery(rdram, ctx, runtime, MeasureMesh, OriginalMeshIndex, [&](Guest& g, uint64_t& out) {
+        const int64_t group = GPR_S64(ctx, 5), ordinal = GPR_S64(ctx, 6), index = GPR_S64(ctx, 7);
+        const uint32_t first = firstPrimitive(g, GPR_U32(ctx, 4), group);
+        if (!first) { out = MinusOne; return true; }
+        const uint32_t primitive = skipPrimitives(g, first, ordinal);
+        const int64_t count = int64_t(g.word(primitive) & 0x7FFFFFFFu);
+        if (!(index < count)) { out = MinusOne; return true; }
+        out = signExtend(g.word(primitive + 4 + (uint32_t(index) << 2)));
+        return true;
+    });
+}
+// 1A3CA0(base, vertex): the vertex's skin pair count, or -1 without a 0xC0000 chunk.
+void nativeSkinCount(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    meshQuery(rdram, ctx, runtime, MeasureSkin, OriginalSkinCount, [&](Guest& g, uint64_t& out) {
+        const int64_t vertex = GPR_S64(ctx, 5);
+        const uint32_t chunk = findChunk(g, GPR_U32(ctx, 4), 0xC0000);
+        if (!chunk) { out = MinusOne; return true; }
+        out = signExtend(g.word(skipVertices(g, chunk + 0xC, vertex)));
+        return true;
+    });
+}
+// 1A3D00(base, vertex, pair): the pair's address, or 0 (no chunk, or the signed pair
+// index not below the vertex's count).
+void nativeSkinPair(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    meshQuery(rdram, ctx, runtime, MeasureSkin, OriginalSkinPair, [&](Guest& g, uint64_t& out) {
+        const int64_t vertex = GPR_S64(ctx, 5), pair = GPR_S64(ctx, 6);
+        const uint32_t chunk = findChunk(g, GPR_U32(ctx, 4), 0xC0000);
+        if (!chunk) { out = 0; return true; }
+        const uint32_t record = skipVertices(g, chunk + 0xC, vertex);
+        if (!(pair < int64_t(int32_t(g.word(record))))) { out = 0; return true; }
+        out = signExtend(record + 4 + (uint32_t(pair) << 3));
+        return true;
+    });
+}
 } // namespace
 
 void install(PS2Runtime& runtime) {
@@ -328,5 +757,33 @@ void install(PS2Runtime& runtime) {
     std::fprintf(stderr, enabled() ?
         "[FAST-LOAD] instant scenario member reads enabled (REO_FAST_ROOM_LOAD=0 disables)\n" :
         "[FAST-LOAD] disabled by REO_FAST_ROOM_LOAD=0\n");
+    if (enabled()) {
+        runtime.registerFunction(MeshIndexCountEntry, nativeMeshIndexCount);
+        runtime.registerFunction(MeshHighBitEntry, nativeMeshHighBit);
+        runtime.registerFunction(MeshIndexEntry, nativeMeshIndex);
+        runtime.registerFunction(SkinCountEntry, nativeSkinCount);
+        runtime.registerFunction(SkinPairEntry, nativeSkinPair);
+    }
+    if (instantRoomChange()) {
+        runtime.registerFunction(FadeToColourEntry, nativeFadeToColour);
+        runtime.registerFunction(FadeFromColourEntry, nativeFadeFromColour);
+        runtime.registerFunction(FadeUpdateEntry, nativeFadeUpdate);
+        runtime.registerFunction(FrameBoundariesEntry, nativeFrameBoundaries);
+        runtime.registerOverlayFunction(OverlayBase, OverlayMagic, 4u, GameplayOverlay, RoomChangeEntry, nativeRoomChange);
+        runtime.registerOverlayFunction(OverlayBase, OverlayMagic, 4u, GameplayOverlay, RoomTitleEntry, nativeRoomTitle);
+        runtime.registerOverlayFunction(OverlayBase, OverlayMagic, 4u, GameplayOverlay, ScenarioDispatchEntry,
+                                        nativeScenarioDispatch);
+        if (verbose()) {   // where a room change's update spends its time (test logs)
+            runtime.registerFunction(CompactEntry, measured<MeasureCompact, OriginalCompact>);
+            runtime.registerFunction(RoomScriptEntry, measured<MeasureRoomScript, OriginalRoomScript>);
+            runtime.registerFunction(TokenAllocEntry, measured<MeasureTokenAlloc, OriginalTokenAlloc>);
+            runtime.registerFunction(TokenCompactEntry, measured<MeasureTokenCompact, OriginalTokenCompact>);
+            runtime.registerFunction(TokenFreeSlotEntry, measured<MeasureTokenFreeSlot, OriginalTokenFreeSlot>);
+            runtime.registerFunction(TokenLinkEntry, measured<MeasureTokenLink, OriginalTokenLink>);
+        }
+    }
+    std::fprintf(stderr, instantRoomChange() ?
+        "[ROOM-CHANGE] instant room change on (REO_INSTANT_ROOM_CHANGE=0 disables)\n" :
+        "[ROOM-CHANGE] instant room change off (REO_INSTANT_ROOM_CHANGE=0)\n");
 }
 } // namespace reo_fast_room_load
