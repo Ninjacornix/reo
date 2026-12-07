@@ -657,6 +657,9 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
             overrides/gpu_palette_parent/observer_install.cpp)
     elseif(GAME_DEFINE STREQUAL "REO_GAME_FILE2")
         list(APPEND _reo_handwritten_sources overrides/reo_file2_network.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_room_load.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_boot_skip.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_memcard.cpp)
         # Native movie route: shared handwritten sources (addresses from
         # movie_addresses/file2) plus File #1's copied functions translated by
         # tools/file2_port/port_movie.py copies into the generated tree.

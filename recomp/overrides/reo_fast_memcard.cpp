@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Fast memory card (File #1): saves and loads finish without the waits.
+// Fast memory card (File #1 and File #2): saves and loads finish without the waits.
 //
 // The card is a host folder (runtime/memory_card/card_rpc.h) and every libmc2
 // file worker is replaced by synchronous file I/O (reo_memory_card.h), so the
@@ -43,6 +43,19 @@
 // Saved data is unchanged: same files and bytes, written, flushed and closed
 // by the folder service per command, as before. REO_FAST_MEMCARD=0 installs
 // none of this.
+//
+// File #2 links another libmc2 build (dispatcher 12CA58, same opcodes and
+// argument lists; request 275080, semaphores 2755A0: +4 dispatch, +8 completion;
+// every result 81019FFF becomes 81010002; opcode E goes through the 12FF88
+// wrapper with the caller's buffer). Its producers call SignalSema(dispatch)
+// directly (114640) instead of a helper like 1888A0, so that call is the hook.
+// Card task service 14BEE0 (context 303210, type 3032DC, the same ten task
+// types). Screen waits ported (state block = File #1 + A340): the profile save
+// 611330 (5FDE00) and the NET file management screen 611BC0 (5FFB20: modal phase
+// 6E950C, phase 7 = a 150-tick success notice). File #2 shows "Successfully loaded
+// NET file" from another state machine, 617120, for 90 ticks (netFileNotice). The
+// other File #1 screens and the resident notices have no matching File #2 code
+// and are not ported.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "reo_memory_card.h"
@@ -56,6 +69,13 @@
 #include <cstring>
 #include <utility>
 
+#if defined(REO_GAME_FILE2)
+void sub_00114640_0x114640(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_0014BEE0_0x14bee0(uint8_t*, R5900Context*, PS2Runtime*);
+void o3_00611330_0x611330(uint8_t*, R5900Context*, PS2Runtime*);
+void o3_00611BC0_0x611bc0(uint8_t*, R5900Context*, PS2Runtime*);
+void o3_00617120_0x617120(uint8_t*, R5900Context*, PS2Runtime*);
+#else
 void sub_001888A0_0x1888a0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001C03A0_0x1c03a0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001C2D00_0x1c2d00(uint8_t*, R5900Context*, PS2Runtime*);
@@ -67,16 +87,32 @@ void o3_005FE4F0_0x5fe4f0(uint8_t*, R5900Context*, PS2Runtime*);
 void o3_005FFB20_0x5ffb20(uint8_t*, R5900Context*, PS2Runtime*);
 void o3_00600200_0x600200(uint8_t*, R5900Context*, PS2Runtime*);
 void o3_00602B40_0x602b40(uint8_t*, R5900Context*, PS2Runtime*);
+#endif
 
 namespace ps2_syscalls {
 bool hleSignalSema(uint32_t semaId);
 }
 
 namespace reo_fast_memcard {
-#if !defined(REO_GAME_FILE2)
 namespace {
 using Function = void (*)(uint8_t*, R5900Context*, PS2Runtime*);
 constexpr uint32_t RamBytes = 0x02000000;
+#if defined(REO_GAME_FILE2)
+constexpr bool File2 = true;
+constexpr uint32_t Request = 0x275080;
+constexpr uint32_t RequestPath = Request + 0x41C, RequestPath2 = Request + 0x49C;
+constexpr uint32_t DispatchSemaId = 0x2755A4, CompletionSemaId = 0x2755A8;
+constexpr uint32_t MetadataScratch = 0, MetadataScratchBytes = 0x200;   // unused: E writes to the caller's buffer
+constexpr uint32_t ScanTask = 1, LastOneShotTask = 9;
+constexpr uint32_t TaskContext = 0x303210, TaskContextBytes = 0xD0, TaskType = 0x3032DC;
+constexpr int MaxStepsPerCall = 256;
+constexpr uint32_t TaskService = 0x14BEE0;
+constexpr auto OriginalTaskService = sub_0014BEE0_0x14bee0;
+constexpr uint32_t SharedPhase = 0x6E9491, NestedPhase = 0x6E9492, ModalPhase = 0x6E950C;
+constexpr uint32_t ScreenTimer = 0x6E9494;
+constexpr uint32_t ScreenOverlayBase = 0x58D000;
+#else
+constexpr bool File2 = false;
 
 // libmc2 shared request: +0 handle, +4 opcode, +8 status, +C..+18 arguments,
 // +41C and +49C paths. Semaphore ids as 180B88 stores them.
@@ -91,10 +127,13 @@ constexpr uint32_t ScanTask = 1, LastOneShotTask = 9;
 constexpr uint32_t TaskContext = 0x326C50, TaskContextBytes = 0xAC, TaskType = 0x326CE8;
 constexpr int MaxStepsPerCall = 256;
 constexpr uint32_t TaskService = 0x1C03A0;
+constexpr auto OriginalTaskService = sub_001C03A0_0x1c03a0;
 
 // Network overlay (o3, id 4) card screens.
 constexpr uint32_t SharedPhase = 0x6DF151, NestedPhase = 0x6DF152, ModalPhase = 0x6DF1CC;
 constexpr uint32_t ScreenTimer = 0x6DF154;
+constexpr uint32_t ScreenOverlayBase = 0x570000;
+#endif
 // Resident card UI context: +2 phase, +10 counter.
 constexpr uint32_t UiPhase = 0x2, UiCounter = 0x10;
 
@@ -111,7 +150,13 @@ bool verbose() {
     static const bool value = [] {
         const char* trace = std::getenv("REO_NET_TRACE");
         const char* debug = std::getenv("OUTBREAK_DEBUG_LOGS");
-        return (trace && *trace && std::strcmp(trace, "0") != 0) || (debug && std::strcmp(debug, "1") == 0);
+        if (debug && *debug) return std::strcmp(debug, "0") != 0;   // an explicit choice wins
+#ifdef OUTBREAK_TEST_BUILD
+        (void)trace;
+        return true;   // test builds handed to testers log by default
+#else
+        return trace && *trace && std::strcmp(trace, "0") != 0;
+#endif
     }();
     return value;
 }
@@ -160,28 +205,30 @@ bool ram(uint32_t address, uint32_t bytes, uint32_t& offset) {
 
 // ---- 1. libmc2 commands on the calling thread ---------------------------------
 
-// Folder-service worker for each opcode 2..F, as the worker's table 241620 routes them.
+// Folder-service worker for each opcode 2..F, as the worker's table 241620
+// (File #2: 243B20) routes them.
 struct Worker {
     uint32_t address;
     Function expected;
 };
 const Worker* folderWorker(uint32_t opcode) {
     using namespace reo::mc2;
+    constexpr const Workers& W = File2 ? File2Workers : File1Workers;
     static const Worker table[] = {
-        {File1Workers.info, &reo::mc2::info},                // 2
-        {File1Workers.format16, &reo::mc2::format<16>},      // 3
-        {File1Workers.format17, &reo::mc2::format<17>},      // 4
-        {File1Workers.read, &reo::mc2::data<false>},         // 5
-        {File1Workers.write, &reo::mc2::data<true>},         // 6
-        {File1Workers.create, &reo::mc2::create},            // 7 file (attributes 8417)
-        {File1Workers.remove, &reo::mc2::remove},            // 8
-        {File1Workers.rename, &reo::mc2::rename},            // 9
-        {File1Workers.directory, &reo::mc2::directory},      // A
-        {File1Workers.create, &reo::mc2::create},            // B directory (attributes 8427)
-        {File1Workers.chdir, &reo::mc2::chdir},              // C
-        {File1Workers.chmod, &reo::mc2::chmod},              // D
-        {File1Workers.stat, &reo::mc2::stat},                // E
-        {File1Workers.space, &reo::mc2::space},              // F
+        {W.info, &reo::mc2::info},                           // 2
+        {W.format16, &reo::mc2::format<16>},                 // 3
+        {W.format17, &reo::mc2::format<17>},                 // 4
+        {W.read, &reo::mc2::data<false>},                    // 5
+        {W.write, &reo::mc2::data<true>},                    // 6
+        {W.create, &reo::mc2::create},                       // 7 file (attributes 8417)
+        {W.remove, &reo::mc2::remove},                       // 8
+        {W.rename, &reo::mc2::rename},                       // 9
+        {W.directory, &reo::mc2::directory},                 // A
+        {W.create, &reo::mc2::create},                       // B directory (attributes 8427)
+        {W.chdir, &reo::mc2::chdir},                         // C
+        {W.chmod, &reo::mc2::chmod},                         // D
+        {W.stat, File2 ? &reo::mc2::statWrapper : &reo::mc2::stat}, // E
+        {W.space, &reo::mc2::space},                         // F
     };
     return opcode >= 2 && opcode <= 0xF ? &table[opcode - 2] : nullptr;
 }
@@ -218,6 +265,7 @@ bool runQueuedCommand(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
             break;
         case 0xD: SET_GPR_U32(c, 5, RequestPath); SET_GPR_U32(c, 6, argC & 0xFFFFu); break;
         case 0xE:
+            if (File2) { SET_GPR_U32(c, 5, RequestPath); SET_GPR_U32(c, 6, argC); break; }
             std::memset(rdram + MetadataScratch, 0, MetadataScratchBytes);
             SET_GPR_U32(c, 5, RequestPath); SET_GPR_U32(c, 6, MetadataScratch);
             SET_GPR_U32(c, 7, 0); SET_GPR_U32(c, 8, 0);
@@ -227,7 +275,9 @@ bool runQueuedCommand(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     call.pc = worker->address;
     worker->expected(rdram, c, runtime);
     uint32_t status = GPR_U32(c, 2);
-    if (opcode == 0xE) {
+    if (File2 && status == 0x81019FFFu)
+        status = 0x81010002u;   // 12CC38, after every opcode
+    if (!File2 && opcode == 0xE) {
         // 181C34..181CB0: found -> 0, 81019FFF -> 81010002, then the metadata
         // copy into the caller's output, whatever the status.
         if (status == 0x81010011u)
@@ -253,6 +303,17 @@ bool runQueuedCommand(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     return true;
 }
 
+#if defined(REO_GAME_FILE2)
+// SignalSema (114640): the File #2 producers signal the dispatch semaphore here.
+void signalDispatch(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    if (GPR_U32(ctx, 4) == load32(rdram, DispatchSemaId) && runQueuedCommand(rdram, ctx, runtime)) {
+        SET_GPR_U32(ctx, 2, GPR_U32(ctx, 4));   // as SignalSema on success: the id
+        ctx->pc = GPR_U32(ctx, 31);
+        return;
+    }
+    sub_00114640_0x114640(rdram, ctx, runtime);
+}
+#else
 // 1888A0 signal_shared_libmc2_work_dispatch_semaphore (tail SignalSema(28B8C4)).
 void signalDispatch(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     if (runQueuedCommand(rdram, ctx, runtime)) {
@@ -266,11 +327,12 @@ void signalDispatch(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     }
     sub_001888A0_0x1888a0(rdram, ctx, runtime);
 }
+#endif
 
 // 1C03A0 service_card_profile_task: one-shot tasks run to completion while they progress.
 void serviceTask(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     const uint32_t returnAddress = GPR_U32(ctx, 31);
-    sub_001C03A0_0x1c03a0(rdram, ctx, runtime);
+    OriginalTaskService(rdram, ctx, runtime);
     const uint32_t started = load32(rdram, TaskType);
     int steps = 0;
     std::array<uint8_t, TaskContextBytes + 0x10> before{}, after{};
@@ -284,7 +346,7 @@ void serviceTask(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
             break;
         snapshot(before);
         ctx->pc = TaskService;
-        sub_001C03A0_0x1c03a0(rdram, ctx, runtime);
+        OriginalTaskService(rdram, ctx, runtime);
         ++steps;
         snapshot(after);
         if (before == after)
@@ -316,13 +378,18 @@ struct Screen {
     const char* name;
 };
 const Screen Screens[] = {
+#if defined(REO_GAME_FILE2)
+    {0x611330, o3_00611330_0x611330, NestedPhase, {2, 3, None}, {4, None}, "o3 profile save 611330"},
+    {0x611BC0, o3_00611BC0_0x611bc0, ModalPhase, {None, None, None}, {7, None}, "o3 NET file 611BC0"},
+#else
     {0x5FC2D0, o3_005FC2D0_0x5fc2d0, NestedPhase, {2, 3, 4}, {5, 6}, "o3 profile load 5FC2D0"},
     {0x5FC930, o3_005FC930_0x5fc930, NestedPhase, {2, 4, None}, {5, 6}, "o3 load/repair 5FC930"},
     {0x5FDE00, o3_005FDE00_0x5fde00, NestedPhase, {2, 3, None}, {4, None}, "o3 profile save 5FDE00"},
     {0x5FE4F0, o3_005FE4F0_0x5fe4f0, NestedPhase, {3, 4, None}, {5, None}, "o3 slot save 5FE4F0"},
-    {0x5FFB20, o3_005FFB20_0x5ffb20, ModalPhase, {None, None, None}, {7, None}, "o3 storage save 5FFB20"},
+    {0x5FFB20, o3_005FFB20_0x5ffb20, ModalPhase, {None, None, None}, {7, None}, "o3 NET file 5FFB20"},
     {0x600200, o3_00600200_0x600200, NestedPhase, {None, None, None}, {5, None}, "o3 main profile load 600200"},
     {0x602B40, o3_00602B40_0x602b40, SharedPhase, {None, None, None}, {5, None}, "o3 profile rename 602B40"},
+#endif
 };
 
 template <size_t Index> void screen(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
@@ -353,8 +420,33 @@ void residentNotice(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
            noticeTicks());
 }
 
+#if defined(REO_GAME_FILE2)
+// File #2 NET file load (o3 617120, context pointer 6E9450): once the file is read,
+// state 0x5A (+161) shows message 0x62 "Successfully loaded NET file from the memory
+// card ..." (+16C) while a 90-tick counter (+184) runs down; no button ends it,
+// and at 0 the network setup continues. The counter is cut to the notice ticks.
+constexpr uint32_t NetFileContextPointer = 0x6E9450;
+constexpr uint32_t NetFileState = 0x161, NetFileMessage = 0x16C, NetFileCounter = 0x184;
+constexpr int8_t NetFileNoticeState = 0x5A;
+constexpr uint32_t NetFileLoadedMessage = 0x62;
+void netFileNotice(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    o3_00617120_0x617120(rdram, ctx, runtime);
+    const uint32_t context = load32(rdram, NetFileContextPointer);
+    uint32_t offset;
+    if (context < 0x100000u || !ram(context, NetFileCounter + 4, offset) ||
+        static_cast<int8_t>(rdram[offset + NetFileState]) != NetFileNoticeState ||
+        load32(rdram, offset + NetFileMessage) != NetFileLoadedMessage)
+        return;
+    const int32_t counter = static_cast<int32_t>(load32(rdram, offset + NetFileCounter));
+    if (counter <= noticeTicks())
+        return;
+    store32(rdram, offset + NetFileCounter, static_cast<uint32_t>(noticeTicks()));
+    if (verbose()) report("o3 NET file loaded 617120: notice %d -> %d ticks", counter, noticeTicks());
+}
+#endif
+
 template <size_t... Index> void installScreens(PS2Runtime& runtime, std::index_sequence<Index...>) {
-    (runtime.registerOverlayFunction(0x570000u, 0x336F574Du, 4u, 4u, Screens[Index].entry, screen<Index>), ...);
+    (runtime.registerOverlayFunction(ScreenOverlayBase, 0x336F574Du, 4u, 4u, Screens[Index].entry, screen<Index>), ...);
 }
 } // namespace
 
@@ -363,17 +455,20 @@ void install(PS2Runtime& runtime) {
         std::fprintf(stderr, "[FAST-MEMCARD] disabled by REO_FAST_MEMCARD=0\n");
         return;
     }
+#if defined(REO_GAME_FILE2)
+    runtime.registerFunction(0x114640, signalDispatch);
+    runtime.registerFunction(TaskService, serviceTask);
+    runtime.registerOverlayFunction(ScreenOverlayBase, 0x336F574Du, 4u, 4u, 0x617120, netFileNotice);
+#else
     runtime.registerFunction(0x1888A0, signalDispatch);
     runtime.registerFunction(TaskService, serviceTask);
     runtime.registerFunction(0x1C2D00, residentNotice<sub_001C2D00_0x1c2d00, 4>);
     runtime.registerFunction(0x1C4970, residentNotice<sub_001C4970_0x1c4970, 0x62>);
+#endif
     installScreens(runtime, std::make_index_sequence<sizeof(Screens) / sizeof(Screens[0])>{});
     std::fprintf(stderr,
                  "[FAST-MEMCARD] card commands run at once, card tasks finish in one tick, success "
                  "notices %d ticks (REO_FAST_MEMCARD=0 disables, REO_FAST_MEMCARD_NOTICE=<ticks>)\n",
                  noticeTicks());
 }
-#else
-void install(PS2Runtime&) {}
-#endif
 } // namespace reo_fast_memcard

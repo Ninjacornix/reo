@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Start skips the boot screens (File #1).
+// Start skips the boot screens (File #1 and File #2).
 //
 // 1BC8F0 runs the boot sequence as task substates (+9) with a byte timer (+A).
 // Substate 5 starts the background loads (1BC780/1BC880, completion cached in
@@ -20,6 +20,12 @@
 // The movie preparation, readiness wait, stop and close delay stay original.
 // Start is bit 8000 of the held pad word 324300, as 57FE80 tests it.
 // REO_BOOT_SKIP=0 disables all of it.
+//
+// File #2: the boot sequence is 1483C0 with the same substates (panels 7..11
+// write the next panel id to 300A24, 12 waits for the completion word 300A68);
+// the title frontend is overlay id 2 at 58D000 with the splash 599A80 (identical)
+// and the movie 599B80 (same phases and fields; its first readiness wait is 150
+// updates instead of 20, so a latched skip shortens it too). Held pad: 300880.
 // Automated launches act as if Start were held at each of these points, so
 // nobody has to press it:
 // - the launcher's automatic lobby, which signs in and connects to the server
@@ -36,16 +42,34 @@
 #include <cstdlib>
 #include <cstring>
 
+#if defined(REO_GAME_FILE2)
+void sub_001483C0_0x1483c0(uint8_t*, R5900Context*, PS2Runtime*);
+void o1_00599A80_0x599a80(uint8_t*, R5900Context*, PS2Runtime*);
+void o1_00599B80_0x599b80(uint8_t*, R5900Context*, PS2Runtime*);
+#else
 void sub_001BC8F0_0x1bc8f0(uint8_t*, R5900Context*, PS2Runtime*);
 void o1_00580010_0x580010(uint8_t*, R5900Context*, PS2Runtime*);
 void o1_00580110_0x580110(uint8_t*, R5900Context*, PS2Runtime*);
+#endif
 
 namespace reo_boot_skip {
-#if !defined(REO_GAME_FILE2)
 namespace {
 constexpr uint32_t RamBytes = 0x02000000;
+#if defined(REO_GAME_FILE2)
+constexpr uint32_t BootSequence = 0x1483C0, TitleSplash = 0x599A80, TitleMovie = 0x599B80;
+constexpr uint32_t PadHeld = 0x300880, FrontendBase = 0x58D000;
+constexpr auto OriginalBoot = sub_001483C0_0x1483c0;
+constexpr auto OriginalSplash = o1_00599A80_0x599a80;
+constexpr auto OriginalMovie = o1_00599B80_0x599b80;
+constexpr bool ShortenFirstWait = true;
+#else
 constexpr uint32_t BootSequence = 0x1BC8F0, TitleSplash = 0x580010, TitleMovie = 0x580110;
-constexpr uint32_t PadHeld = 0x324300;
+constexpr uint32_t PadHeld = 0x324300, FrontendBase = 0x570000;
+constexpr auto OriginalBoot = sub_001BC8F0_0x1bc8f0;
+constexpr auto OriginalSplash = o1_00580010_0x580010;
+constexpr auto OriginalMovie = o1_00580110_0x580110;
+constexpr bool ShortenFirstWait = false;
+#endif
 constexpr uint16_t StartButton = 0x8000;
 // 1BC8F0 task fields and substates.
 constexpr uint32_t BootState = 0x9;
@@ -110,7 +134,7 @@ void bootSequence(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
             report("logo/notice panels skipped; title waits for the boot loads");
         }
     }
-    sub_001BC8F0_0x1bc8f0(rdram, ctx, runtime);
+    OriginalBoot(rdram, ctx, runtime);
 }
 
 void titleSplash(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
@@ -120,7 +144,7 @@ void titleSplash(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
         setTimer(rdram, context, 1);
         report("title splash skipped");
     }
-    o1_00580010_0x580010(rdram, ctx, runtime);
+    OriginalSplash(rdram, ctx, runtime);
 }
 
 void titleMovie(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
@@ -132,26 +156,24 @@ void titleMovie(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
             latchSkip(rdram, context);
             report("title movie skip latched before its prompt");
         }
-        if (phase == 2 && skipLatched(rdram, context) && timer(rdram, context) > 1) setTimer(rdram, context, 1);
+        if ((phase == 2 || (ShortenFirstWait && phase == 1)) && skipLatched(rdram, context) &&
+            timer(rdram, context) > 1) setTimer(rdram, context, 1);
         if (phase == 3 && (start || skipLatched(rdram, context)) && timer(rdram, context) > 1) {
             latchSkip(rdram, context);
             setTimer(rdram, context, 1);
             report("title movie skipped (original stop and close delay kept)");
         }
     }
-    o1_00580110_0x580110(rdram, ctx, runtime);
+    OriginalMovie(rdram, ctx, runtime);
 }
 } // namespace
 
 void install(PS2Runtime& runtime) {
     runtime.registerFunction(BootSequence, bootSequence);
-    runtime.registerOverlayFunction(0x570000u, 0x336F574Du, 4u, 2u, TitleSplash, titleSplash);
-    runtime.registerOverlayFunction(0x570000u, 0x336F574Du, 4u, 2u, TitleMovie, titleMovie);
+    runtime.registerOverlayFunction(FrontendBase, 0x336F574Du, 4u, 2u, TitleSplash, titleSplash);
+    runtime.registerOverlayFunction(FrontendBase, 0x336F574Du, 4u, 2u, TitleMovie, titleMovie);
     std::fprintf(stderr, !enabled()   ? "[BOOT-SKIP] disabled by REO_BOOT_SKIP=0\n"
                          : automatic() ? "[BOOT-SKIP] automatic launch: logos, splash and title movie skipped without Start\n"
                                        : "[BOOT-SKIP] Start skips logos, splash and title movie (REO_BOOT_SKIP=0 disables)\n");
 }
-#else
-void install(PS2Runtime&) {}
-#endif
 } // namespace reo_boot_skip

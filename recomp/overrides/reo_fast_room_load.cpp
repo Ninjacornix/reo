@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Instant scenario member loads (File #1): the black room-name screen.
+// Instant scenario member loads (File #1 and File #2): the black room-name screen.
 //
 // Every scenario resource load (room data, models, textures: 28 call sites via
 // 1AA3E0/1AA430) goes through 1A9F20 read_archive_member_blocking. It opens the
@@ -17,6 +17,11 @@
 // The archive file's disc position comes from the image's ISO9660 directory.
 // Anything unexpected falls back to the original ReadNw. REO_FAST_ROOM_LOAD=0
 // disables the replacement.
+//
+// File #2 has the same ADXF library and loaders (exact matches; addresses below):
+// ReadNw 1843A0, blocking callers 1353E0/135560/134B20/135700/153C80/153D20. Its
+// other ReadNw callers poll across updates (138F50, o1 590650) and keep the
+// original read; File #1's 1D3DC0 has no File #2 counterpart.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "reo_hw_bridge.h"
@@ -30,15 +35,33 @@
 #include <string>
 #include <unordered_map>
 
+#if defined(REO_GAME_FILE2)
+void sub_001843A0_0x1843a0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001576A0_0x1576a0(uint8_t*, R5900Context*, PS2Runtime*);
+void sub_001E79A0_0x1e79a0(uint8_t*, R5900Context*, PS2Runtime*);
+#else
 void sub_001297A0_0x1297a0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001CFAA0_0x1cfaa0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001A5B40_0x1a5b40(uint8_t*, R5900Context*, PS2Runtime*);
+#endif
 
 namespace reo_fast_room_load {
-#if !defined(REO_GAME_FILE2)
 namespace {
 constexpr uint32_t RamBytes = 0x02000000;
+#if defined(REO_GAME_FILE2)
+constexpr uint32_t ReadNwEntry = 0x1843A0;
+constexpr auto OriginalReadNw = sub_001843A0_0x1843a0;
+constexpr std::array<uint32_t, 6> BlockingReadReturns{
+    0x135490, // 1353E0 read_archive_member_blocking (File #1 1A9F20)
+    0x1355D0, // 135560 (File #1 1AA040)
+    0x134B78, // 134B20 (File #1 1A9500)
+    0x135874, // 135700 (File #1 1AA1E0)
+    0x153CD4, // 153C80 (File #1 1C5820)
+    0x153D78, // 153D20 (File #1 1C58C0)
+};
+#else
 constexpr uint32_t ReadNwEntry = 0x1297A0;
+constexpr auto OriginalReadNw = sub_001297A0_0x1297a0;
 // Return addresses of the ADXF_ReadNw calls that are followed by a tight
 // ADXF_GetStat-until-3 loop (verified in the generated code). 1AD7E0 polls
 // asynchronously across updates and keeps the original read.
@@ -51,6 +74,7 @@ constexpr std::array<uint32_t, 7> BlockingReadReturns{
     0x1C5918, // 1C58C0 (file opened by name)
     0x1D3E3C, // 1D3DC0
 };
+#endif
 // ADXF handle fields (ADXF_OpenAfs 129240 -> 129168, ADXF_GetStat 129D48).
 // 129168 (AFS member) and 129010 (file by name) both fill this layout; 129468
 // clamps a transfer to sectors - cursor and records start +18, count +1C.
@@ -73,7 +97,13 @@ bool verbose() {
     static const bool value = [] {
         const char* trace = std::getenv("REO_NET_TRACE");
         const char* debug = std::getenv("OUTBREAK_DEBUG_LOGS");
-        return (trace && *trace && std::strcmp(trace, "0") != 0) || (debug && std::strcmp(debug, "1") == 0);
+        if (debug && *debug) return std::strcmp(debug, "0") != 0;   // an explicit choice wins
+#ifdef OUTBREAK_TEST_BUILD
+        (void)trace;
+        return true;   // test builds handed to testers log by default
+#else
+        return trace && *trace && std::strcmp(trace, "0") != 0;
+#endif
     }();
     return value;
 }
@@ -187,7 +217,7 @@ void fastReadNw(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
         !inRam(destination, uint64_t(sectors) * 2048u) ||
         uint64_t(cursor) + sectors > get32(rdram, handle + HandleSectors) ||
         rdram[handle + HandleStatus] == StatusTransferring) {
-        sub_001297A0_0x1297a0(rdram, ctx, runtime);
+        OriginalReadNw(rdram, ctx, runtime);
         return;
     }
     std::string path;
@@ -197,7 +227,7 @@ void fastReadNw(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     const uint64_t fileSectors = (uint64_t(file.bytes) + 2047u) / 2048u;
     auto* bridge = ReoHwBridge::instance();
     if (!file.found || !bridge || uint64_t(origin) + cursor + sectors > fileSectors) {
-        sub_001297A0_0x1297a0(rdram, ctx, runtime);
+        OriginalReadNw(rdram, ctx, runtime);
         return;
     }
     const auto begin = std::chrono::steady_clock::now();
@@ -207,7 +237,7 @@ void fastReadNw(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
         ok = bridge->readCdSectors(file.lsn + origin + cursor + done, count, destination + done * 2048u, rdram);
     }
     if (!ok) {
-        sub_001297A0_0x1297a0(rdram, ctx, runtime);
+        OriginalReadNw(rdram, ctx, runtime);
         return;
     }
     // Same bookkeeping as a finished ADXF transfer; ADXF_GetStat returns the
@@ -230,8 +260,17 @@ void fastReadNw(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
 // Room setup CPU work that ran byte-by-byte in recompiled code. Both helpers
 // are pure memory functions; the native versions give identical results and
 // fall back to the original outside ordinary RAM.
+#if defined(REO_GAME_FILE2)
+constexpr uint32_t MotionTokenInUse = 0x1576A0, OverlapMove = 0x1E79A0;
+constexpr uint32_t MotionCaches = 0x304050; // four 16-byte records: active +0, payload +4
+constexpr auto OriginalTokenInUse = sub_001576A0_0x1576a0;
+constexpr auto OriginalOverlapMove = sub_001E79A0_0x1e79a0;
+#else
 constexpr uint32_t MotionTokenInUse = 0x1CFAA0, OverlapMove = 0x1A5B40;
 constexpr uint32_t MotionCaches = 0x3413F0; // four 16-byte records: active +0, payload +4
+constexpr auto OriginalTokenInUse = sub_001CFAA0_0x1cfaa0;
+constexpr auto OriginalOverlapMove = sub_001A5B40_0x1a5b40;
+#endif
 constexpr uint32_t MotionTokens = 0x640;     // 1600 halfword tokens from payload +4
 
 bool ramRange(uint32_t address, uint32_t bytes, uint32_t& offset) {
@@ -248,11 +287,11 @@ void nativeMotionTokenInUse(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runti
     uint32_t found = 0;
     for (uint32_t cache = 0; cache < 4 && !found; ++cache) {
         uint32_t entry = 0, table = 0;
-        if (!ramRange(MotionCaches + 16 * cache, 8, entry)) { sub_001CFAA0_0x1cfaa0(rdram, ctx, runtime); return; }
+        if (!ramRange(MotionCaches + 16 * cache, 8, entry)) { OriginalTokenInUse(rdram, ctx, runtime); return; }
         uint32_t payload;
         std::memcpy(&payload, rdram + entry + 4, sizeof(payload));
         if (!rdram[entry] || !payload) continue;
-        if (!ramRange(payload + 4, MotionTokens * 2, table)) { sub_001CFAA0_0x1cfaa0(rdram, ctx, runtime); return; }
+        if (!ramRange(payload + 4, MotionTokens * 2, table)) { OriginalTokenInUse(rdram, ctx, runtime); return; }
         if (!token) continue; // zero slots are skipped, so token 0 never matches
         for (uint32_t i = 0; i < MotionTokens; ++i) {
             uint16_t value;
@@ -272,7 +311,7 @@ void nativeOverlapMove(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     if (bytes <= 0) { ctx->pc = GPR_U32(ctx, 31); return; } // the original copies nothing
     uint32_t to = 0, from = 0;
     if (!ramRange(destination, uint32_t(bytes), to) || !ramRange(source, uint32_t(bytes), from)) {
-        sub_001A5B40_0x1a5b40(rdram, ctx, runtime);
+        OriginalOverlapMove(rdram, ctx, runtime);
         return;
     }
     std::memmove(rdram + to, rdram + from, static_cast<size_t>(bytes));
@@ -290,7 +329,4 @@ void install(PS2Runtime& runtime) {
         "[FAST-LOAD] instant scenario member reads enabled (REO_FAST_ROOM_LOAD=0 disables)\n" :
         "[FAST-LOAD] disabled by REO_FAST_ROOM_LOAD=0\n");
 }
-#else
-void install(PS2Runtime&) {}
-#endif
 } // namespace reo_fast_room_load

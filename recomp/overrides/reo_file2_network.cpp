@@ -24,6 +24,9 @@ void sub_001F2BB0_0x1f2bb0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_00689F70_0x689f70(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_006AF6A0_0x6af6a0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_0013B440_0x13b440(uint8_t*, R5900Context*, PS2Runtime*);
+namespace reo_fast_room_load { void install(PS2Runtime& runtime); } // reo_fast_room_load.cpp
+namespace reo_boot_skip { void install(PS2Runtime& runtime); } // reo_boot_skip.cpp
+namespace reo_fast_memcard { void install(PS2Runtime& runtime); } // reo_fast_memcard.cpp
 namespace reo_file2_network {
 namespace {
 void nativeReliableSend(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
@@ -285,6 +288,9 @@ void nativePlatformStep(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) 
 void install(PS2Runtime& runtime) {
     runtime.registerFunction(0x1F2BB0,nativeReliableSend);
     runtime.registerFunction(0x13B440,nativeEventSend);
+    reo_fast_room_load::install(runtime); // instant scenario member reads (room-name screen)
+    reo_boot_skip::install(runtime); // Start skips the boot logos, title splash and title movie
+    reo_fast_memcard::install(runtime); // memory card saves/loads without the per-tick waits
     runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x689F70u,nativeMotionCorrection);
     runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x6AF6A0u,nativeMotionReceive);
     runtime.registerFunction(0x1B6418, originalEntry1B6418);
