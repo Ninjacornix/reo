@@ -84,7 +84,13 @@ bool verboseLogs() {
     static const bool on = [] {
         const char* trace = std::getenv("REO_NET_TRACE");       // launcher: Developer > Transport log
         const char* debug = std::getenv("OUTBREAK_DEBUG_LOGS");
-        return (trace && *trace && std::strcmp(trace, "0") != 0) || (debug && std::strcmp(debug, "1") == 0);
+        if (debug && *debug) return std::strcmp(debug, "0") != 0;   // an explicit choice wins
+#ifdef OUTBREAK_TEST_BUILD
+        (void)trace;
+        return true;   // test builds handed to testers log by default
+#else
+        return trace && *trace && std::strcmp(trace, "0") != 0;
+#endif
     }();
     return on;
 }

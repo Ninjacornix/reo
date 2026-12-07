@@ -89,7 +89,9 @@ struct Status {
 uint64_t nowUs();
 // Diagnostic stderr lines and the enemy fields of network-metrics.jsonl stay off
 // for players: on only with the launcher's Developer "Transport log" option
-// (REO_NET_TRACE) or OUTBREAK_DEBUG_LOGS=1. One-time install lines are not gated.
+// (REO_NET_TRACE) or OUTBREAK_DEBUG_LOGS=1. Test builds handed to testers
+// (OUTBREAK_TEST_BUILD) log by default; OUTBREAK_DEBUG_LOGS=0 turns that off.
+// One-time install and warning lines are not gated.
 bool verboseLogs();
 // Thread boundary only contains value objects. Guest RAM is touched by the guest
 // owner through the game adapter, never by the RPC/transport worker.
