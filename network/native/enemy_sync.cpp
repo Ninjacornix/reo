@@ -23,12 +23,34 @@ struct Layout {
 };
 constexpr Layout File1{0x3243fb, 0x4badd0, 0x4baded, 0x3243dc, 0x815830,
                        0x4a5c30, 0x10e0, 0x42eb00, 50, 0xd90};
+// File #2 (SLUS-20984): session and pools as world_sync.cpp's verified File2
+// layout; enemy loop 6E94F0 (File #1 6BBBA0), integrator 682E80 (identical to
+// 65E4A0), group-8 publish 7545C0 / receiver 754DD0, room owner 13B880.
+constexpr Layout File2{0x30097b, 0x4db390, 0x4db3ad, 0x30095c, 0x815c30,
+                       0x4c5e10, 0x1100, 0x44de90, 50, 0xdb0};
+#if defined(REO_GAME_FILE2)
+constexpr bool IsFile2 = true;
+constexpr const Layout& Game = File2;
+#else
+constexpr bool IsFile2 = false;
+constexpr const Layout& Game = File1;
+#endif
 
-// Actor record fields.
+// Actor record fields. The File #2 enemy record keeps the fields below 0x520
+// (the integrator 682E80 is instruction-identical and the animation tracks keep
+// their offsets) but moved the later ones: health 544 -> 540, 54A -> 546; the
+// B1C..BA0 block +18 (spawn id B98 -> BB0, partner B24 -> B3C); target C25/C26 ->
+// C42/C43 and activation stage C2B -> C48 (+1D); flags C94 -> CB0 (+1C). Pairs
+// collected from the aligned instructions of 640640/666CB0, 620950/64CCA0,
+// 6086C0/6287E0, 6BBBA0/6E94F0, 696300/6C69D0 and 640B00..6421D0/668810..669E80.
 constexpr uint32_t Active = 0x0, Category = 0x2, Family = 0x3, StateBytes = 0x8,
     TimerC = 0xc, TimerE = 0xe, Position = 0x38, Angles = 0x90, Matrix = 0x50,
-    Displacement = 0xd8, ActorRoom = 0x1e2, MotionFrame = 0x1e4, MotionKey = 0x1f2,
-    Health = 0x544, Spawn = 0xb98, Lifecycle = 0xb9a, Flags = 0xc94;
+    Displacement = 0xd8, ActorRoom = 0x1e2, MotionFrame = 0x1e4, MotionKey = 0x1f2;
+#if defined(REO_GAME_FILE2)
+constexpr uint32_t Health = 0x540, Spawn = 0xbb0, Lifecycle = 0xbb2, Flags = 0xcb0;
+#else
+constexpr uint32_t Health = 0x544, Spawn = 0xb98, Lifecycle = 0xb9a, Flags = 0xc94;
+#endif
 constexpr uint8_t EnemyCategory = 2, ReactionPrimary = 3;
 // Primary 5 is the spawn/activation family (61C3E0 620A80..621200, 6055E0 and
 // 60F710 primary-five states): the actor waits hidden (+1 = 0) until the owner
@@ -44,7 +66,9 @@ constexpr uint32_t Rendered = 0x1;
 // it for an update or two (1 -> 5.0 -> 6.0). Treated as a spawn, the puppet stopped
 // following for up to SpawnStageCatchUp updates while the local AI ran, then slid
 // back into the owner's pose: the boss "sliding" on the other screen.
-bool spawnState(uint8_t family, uint8_t primary) { return primary == SpawnPrimary && family != 43; }
+bool spawnState(uint8_t family, uint8_t primary) {
+    return primary == SpawnPrimary && (IsFile2 || family != 43);   // the family 43 boss is File #1's
+}
 // The primary-5 activation waits are owner-gated: 620AE0 (and 6084C0/86C0 in
 // other families) leave them only when 1B0240(room) is the local slot and the
 // spawn's admission byte (74F27E + 60*B98) is set, and inbound record 32 only
@@ -54,7 +78,11 @@ bool spawnState(uint8_t family, uint8_t primary) { return primary == SpawnPrimar
 // Each stage publishes its progress as C2B = secondary + 1 (0 once active),
 // mirrored in the runtime spawn record 74F27A + 60*B98; forcing a stage without
 // that mirror is what re-hid the risen zombies in the fifth test.
+#if defined(REO_GAME_FILE2)
+constexpr uint32_t ActivationStage = 0xc48, SpawnRuntime = 0x7affaa, SpawnRuntimeStride = 0x60;
+#else
 constexpr uint32_t ActivationStage = 0xc2b, SpawnRuntime = 0x74f27a, SpawnRuntimeStride = 0x60;
+#endif
 // Updates the owner's stage must stay ahead before catching up: a wait stage
 // (secondary 0) cannot progress here at all; other stages normally finish here
 // by themselves, so they get a full second.
@@ -73,9 +101,9 @@ constexpr unsigned SpawnWaitCatchUp = 8, SpawnStageCatchUp = 30;
 // after a grab: they left the stream for the original non-owner flow, which
 // walks toward the owner's delayed records and snaps onto the attack record
 // (the aggroed zombie that teleported into its attack).
-constexpr uint32_t PairedPartner = 0xb24;
+constexpr uint32_t PairedPartner = IsFile2 ? 0xb3c : 0xb24;
 constexpr uint8_t PlayerPairedAction = 5;
-constexpr uint32_t PlayerPairedEnemy = 0xb1d, SpawnSlotMap = 0x74f251;
+constexpr uint32_t PlayerPairedEnemy = IsFile2 ? 0xb35 : 0xb1d, SpawnSlotMap = IsFile2 ? 0x7aff81 : 0x74f251;
 // After a real release, slide back into the owner's pose over this many updates
 // (the zombie is usually shoved away from the player, well past 500 units).
 constexpr unsigned ReleaseBlendTicks = 8;
@@ -196,8 +224,10 @@ bool syncDisabled() {
 // +2E activation admission (set by 5A8F40 from scenario triggers, mirrored to
 // peers through 680FB0). Logs admission/stage changes, every primary-state
 // change of this room's enemies, and a room summary every 5 s, all capped.
-constexpr uint32_t SpawnRecords = 0x74f250, SpawnRecordCount = 0x4bae8e, RecordStride = 0x60;
-constexpr uint32_t RecordStage = 0x2a, RecordAdmission = 0x2e, TargetClass = 0xc25, TargetIndex = 0xc26;
+constexpr uint32_t SpawnRecords = IsFile2 ? 0x7aff80 : 0x74f250, SpawnRecordCount = IsFile2 ? 0x4db44e : 0x4bae8e,
+    RecordStride = 0x60;
+constexpr uint32_t RecordStage = 0x2a, RecordAdmission = 0x2e, TargetClass = IsFile2 ? 0xc42 : 0xc25,
+    TargetIndex = IsFile2 ? 0xc43 : 0xc26;
 struct Watch {
     bool primed = false;
     std::array<uint8_t, 64> admission{}, stage{};
@@ -206,7 +236,7 @@ struct Watch {
     uint64_t nextRoom = 0;
 } watch;
 uint8_t admissionOf(const uint8_t* ram, uint32_t actor) {
-    const uint32_t record = SpawnRecords + RecordStride * ram[actor + 0xb98] + RecordAdmission;
+    const uint32_t record = SpawnRecords + RecordStride * ram[actor + Spawn] + RecordAdmission;
     return record < RamBytes ? ram[record] : 0;
 }
 void watchWorld(const uint8_t* ram, uint32_t enemies, unsigned count, unsigned stride, uint16_t room,
@@ -230,7 +260,7 @@ void watchWorld(const uint8_t* ram, uint32_t enemies, unsigned count, unsigned s
     unsigned live = 0;
     for (unsigned slot = 0; slot < count; ++slot) {
         const uint32_t actor = enemies + stride * slot;
-        if (!ram[actor] || ram[actor + 2] != 2 || get<uint16_t>(ram, actor + 0x1e2) != room) {
+        if (!ram[actor] || ram[actor + 2] != 2 || get<uint16_t>(ram, actor + ActorRoom) != room) {
             watch.primary[slot] = -1;
             continue;
         }
@@ -240,14 +270,14 @@ void watchWorld(const uint8_t* ram, uint32_t enemies, unsigned count, unsigned s
             ++stateLines;
             std::fprintf(stderr, "[ENEMY-STATE] t_us=%llu role=%s room=%u slot=%u id=%u family=%u primary %d->%u.%u "
                          "health=%d admission=%u target=%u/%u\n", (unsigned long long)now, role, room, slot,
-                         ram[actor + 0xb98], ram[actor + 3], watch.primary[slot], s[0], s[1],
-                         int(get<int16_t>(ram, actor + 0x544)), admissionOf(ram, actor), ram[actor + TargetClass],
+                         ram[actor + Spawn], ram[actor + 3], watch.primary[slot], s[0], s[1],
+                         int(get<int16_t>(ram, actor + Health)), admissionOf(ram, actor), ram[actor + TargetClass],
                          ram[actor + TargetIndex]);
         }
         watch.primary[slot] = s[0];
         if (used + 40 < sizeof(summary))
             used += size_t(std::snprintf(summary + used, sizeof(summary) - used, " %u:%u.%u.%u/r%u/a%u/t%u",
-                                         ram[actor + 0xb98], s[0], s[1], s[2], ram[actor + 1],
+                                         ram[actor + Spawn], s[0], s[1], s[2], ram[actor + 1],
                                          admissionOf(ram, actor), ram[actor + TargetIndex]));
     }
     if (now >= watch.nextRoom && live && roomLines < 300) {
@@ -380,7 +410,8 @@ void alignActivation(uint8_t* ram, uint32_t actor, const EnemySample& t) {
 // run the same paired responses as players (action 5, partner spawn id +B1D).
 // Before v20 a zombie grabbing an NPC kept following the owner's pose (aligned to
 // the owner's copy of that NPC) instead of the NPC shown here.
-constexpr uint32_t NpcPool = 0x417090, NpcStride = 0x1170, NpcSlots = 10;
+// File #2: 436380 + 1180*index (665950).
+constexpr uint32_t NpcPool = IsFile2 ? 0x436380 : 0x417090, NpcStride = IsFile2 ? 0x1180 : 0x1170, NpcSlots = 10;
 // Partner named by the enemy's +B24: player slot 0..7, NPC slot 100..109, or -1.
 int linkedPlayer(const uint8_t* ram, const Layout& g, uint32_t actor) {
     const uint32_t partner = get<uint32_t>(ram, actor + PairedPartner);
@@ -461,6 +492,10 @@ void watchJumps(const uint8_t* ram, const Layout& g, uint16_t room, uint64_t now
 // and inbound dispatcher 63ACA0 tables (SYMBOLS_ACTOR_STATE_MESSAGE_CODEC,
 // SYMBOLS_INBOUND_ACTOR_SNAPSHOT_DISPATCH).
 bool kinematic(uint8_t opcode) {
+    // File #2's receiver table has 5B entries (File #1 5A): the numbering is not
+    // verified there, so no record type counts as pose-only. Positions are still
+    // protected; every other record effect stays.
+    if (IsFile2) return false;
     switch (opcode) {
         case 0x00: case 0x01: case 0x06: case 0x07: case 0x0e: case 0x12: case 0x13: case 0x14:
         case 0x18: case 0x19: case 0x1c: case 0x28: case 0x29: case 0x2b: case 0x2c: case 0x2e:
@@ -470,9 +505,10 @@ bool kinematic(uint8_t opcode) {
     }
 }
 bool roomTransfer(uint8_t opcode) {
+    if (IsFile2) return false;   // see kinematic; finish() still keeps a room change
     return opcode == 0x23 || opcode == 0x33 || opcode == 0x3a || opcode == 0x50 || opcode == 0x51;
 }
-constexpr uint32_t PublishScratch = 0x74f210; // File #1 shared outbound record (637C10/63ABB0)
+constexpr uint32_t PublishScratch = IsFile2 ? 0x7aff40 : 0x74f210; // shared outbound record (637C10/63ABB0)
 constexpr uint32_t ConfigureTrack = 0x58b9a0, ActivateTracks = 0x58c7b0;
 constexpr uint32_t MotionBank = 0x51c, TrackStride = 0x20, TrackLocked = 0x1ff;
 constexpr uint32_t ReturnPc = 0x01ff0ff0, StackBytes = 4096;
@@ -504,7 +540,11 @@ public:
         return context_->pc == ReturnPc;
     }
 };
-bool motionSetterDisabled = false;
+// File #2 picks one of several motion banks per selector (setter 5C7390: banks at
+// +514 + 4*bank, selector stored at +520), so a bare motion key has no bank there:
+// puppets keep their local motion when it differs (the frame still follows when
+// the key matches).
+bool motionSetterDisabled = IsFile2;
 // Same steps as the original selector-based setter 6346C0, with the owner's
 // motion key directly: configure every unlocked track, store the key, then
 // activate the track banks (6C0400 / 68A5D0 follow 6346C0 with 58C7B0).
@@ -579,15 +619,15 @@ void poseUnintegrated(uint8_t* ram, const Layout& g) {
 } // namespace
 
 void enemyUpdateBegin(uint8_t* ram, R5900Context* context, PS2Runtime* guestRuntime, bool file2) {
-    if (file2) return;
-    const auto& g = File1;
+    if (file2 != IsFile2) return;
+    const auto& g = Game;
     uint16_t room; uint8_t owner, local;
     auto& state = runtime();
     const auto now = nowUs();
     static bool hookReported = false;
     static uint32_t reportedFeatures = ~0u;
     if (!hookReported) {
-        std::fprintf(stderr, "[ENEMY-SYNC] enemy update hook active (File #1)\n");
+        std::fprintf(stderr, "[ENEMY-SYNC] enemy update hook active (File #%d)\n", IsFile2 ? 2 : 1);
         hookReported = true;
     }
     ++guest.stats.updates;
@@ -862,9 +902,9 @@ void enemyUpdateBegin(uint8_t* ram, R5900Context* context, PS2Runtime* guestRunt
 }
 
 void enemyIntegrate(uint8_t* ram, uint32_t actor, bool file2) {
-    if (file2) return;
+    if (file2 != IsFile2) return;
     unsigned slot;
-    if (!slotOf(File1, actor, slot)) return;
+    if (!slotOf(Game, actor, slot)) return;
     auto& p = guest.puppets[slot];
     if (!p.active || p.predicting) return;
     if (p.guarded) {
@@ -925,9 +965,9 @@ void enemyIntegrate(uint8_t* ram, uint32_t actor, bool file2) {
 }
 
 void enemyIntegrated(const uint8_t* ram, uint32_t actor, bool file2) {
-    if (file2 || !guest.authority) return;
+    if (file2 != IsFile2 || !guest.authority) return;
     unsigned slot;
-    if (!slotOf(File1, actor, slot) || !replicated(ram, actor, guest.room)) return;
+    if (!slotOf(Game, actor, slot) || !replicated(ram, actor, guest.room)) return;
     // Refresh this enemy as soon as this update moved it, so the stream carries
     // the current update instead of the previous one (up to 33 ms sooner).
     const uint8_t id = ram[actor + Spawn];
@@ -941,23 +981,23 @@ void enemyIntegrated(const uint8_t* ram, uint32_t actor, bool file2) {
 }
 
 void enemyUpdateEnd(uint8_t* ram, bool file2) {
-    if (file2) return;
+    if (file2 != IsFile2) return;
     // Runs only when the original loop returns normally; keep the class tick's
     // pose changes from overriding puppets that skip the integrator.
-    poseUnintegrated(ram, File1);
+    poseUnintegrated(ram, Game);
     runtime().enemyStats(guest.stats);
 }
 
 bool enemyRoomOwnerOverride(const uint8_t* ram, uint32_t room, int32_t& owner, bool file2) {
-    if (file2 || !ram || guest.takeoverRoom == 0xffff || room != guest.takeoverRoom) return false;
-    owner = ram[File1.local];
+    if (file2 != IsFile2 || !ram || guest.takeoverRoom == 0xffff || room != guest.takeoverRoom) return false;
+    owner = ram[Game.local];
     return true;
 }
 
 bool enemySuppressPublish(const uint8_t* ram, uint32_t actor, bool file2) {
-    if (file2 || !ram) return false;
+    if (file2 != IsFile2 || !ram) return false;
     unsigned slot;
-    if (!slotOf(File1, actor, slot) || !guest.puppets[slot].active) return false;
+    if (!slotOf(Game, actor, slot) || !guest.puppets[slot].active) return false;
     // A yielding machine whose own owner table still names it would publish the
     // puppet's (owner-derived, delayed) pose back to the owner. Drop those pure
     // pose/action records; health, death and room records still go out.
@@ -967,12 +1007,12 @@ bool enemySuppressPublish(const uint8_t* ram, uint32_t actor, bool file2) {
 }
 
 EnemyReceiveGuard::EnemyReceiveGuard(uint8_t* ram, uint32_t packet, bool file2) {
-    if (file2 || !ram || packet < 0x100000 || packet > RamBytes - 4) return;
+    if (file2 != IsFile2 || !ram || packet < 0x100000 || packet > RamBytes - 4) return;
     const uint8_t opcode = ram[packet], id = ram[packet + 3];
     if (roomTransfer(opcode)) return;
-    for (unsigned slot = 0; slot < File1.enemyCount; ++slot) {
+    for (unsigned slot = 0; slot < Game.enemyCount; ++slot) {
         const auto& p = guest.puppets[slot];
-        const auto actor = actorAt(File1, slot);
+        const auto actor = actorAt(Game, slot);
         if (ram[actor + Active] == 0 || ram[actor + Spawn] != id) continue;
         if (p.active && p.id == id) {
             protectState_ = false;

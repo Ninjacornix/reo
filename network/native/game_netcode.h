@@ -118,12 +118,15 @@ inline void cadence(uint8_t* ram,const GameLayout& g,bool enabled) {
 // applied. In the ninth test the client's datagrams left every 260-300 ms, and
 // each item-claim leg took 233-267 ms, even for the host's own claim. Only 1C6C10
 // reads this constant. Changes/restores only our exact value.
+// File #2 has the same routine (1F24D0) with its constant at 268A18 (same value)
+// and elapsed time at 367BD4.
 inline constexpr uint32_t File1Partition=0x252d70, File1PartitionElapsed=0x335074;
-inline void partitionCadence(uint8_t* ram,bool enabled) {
+inline constexpr uint32_t File2Partition=0x268a18, File2PartitionElapsed=0x367bd4;
+inline void partitionCadence(uint8_t* ram,bool enabled,uint32_t constant=File1Partition) {
     const uint32_t original=0x3e888889u, fast=0x3db851ecu; // 0.2667 s -> 0.09 s (three updates)
-    const uint32_t bits=read<uint32_t>(ram,File1Partition);
-    if (enabled && bits==original) write(ram,File1Partition,fast);
-    else if (!enabled && bits==fast) write<uint32_t>(ram,File1Partition,original);
+    const uint32_t bits=read<uint32_t>(ram,constant);
+    if (enabled && bits==original) write(ram,constant,fast);
+    else if (!enabled && bits==fast) write<uint32_t>(ram,constant,original);
 }
 inline uint32_t eventReliability(const uint8_t* ram,const GameLayout& g,uint32_t group,uint32_t record,uint32_t mode) {
     if ((mode!=2 && mode!=3) || record>0x2000000u-2 || ram[record+1]<2 || record>0x2000000u-ram[record+1]) return mode;
