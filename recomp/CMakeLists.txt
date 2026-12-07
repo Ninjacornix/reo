@@ -621,6 +621,7 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
         list(APPEND _reo_handwritten_sources overrides/reo_fast_room_load.cpp)
         list(APPEND _reo_handwritten_sources overrides/reo_boot_skip.cpp)
         list(APPEND _reo_handwritten_sources overrides/reo_fast_memcard.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_network.cpp)
         if(WIN32 AND REO_BUILD_GPU_GS)
             set(_reo_movie_game_sources
                 "${_reo_adapter_source}/movie_runtime/native_movie_game.cpp"
@@ -660,6 +661,7 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
         list(APPEND _reo_handwritten_sources overrides/reo_fast_room_load.cpp)
         list(APPEND _reo_handwritten_sources overrides/reo_boot_skip.cpp)
         list(APPEND _reo_handwritten_sources overrides/reo_fast_memcard.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_network.cpp)
         # Native movie route: shared handwritten sources (addresses from
         # movie_addresses/file2) plus File #1's copied functions translated by
         # tools/file2_port/port_movie.py copies into the generated tree.

@@ -46,6 +46,7 @@ void o2_0060CB30_0x60cb30(uint8_t*, R5900Context*, PS2Runtime*);
 namespace reo_fast_room_load { void install(PS2Runtime& runtime); } // reo_fast_room_load.cpp
 namespace reo_boot_skip { void install(PS2Runtime& runtime); } // reo_boot_skip.cpp
 namespace reo_fast_memcard { void install(PS2Runtime& runtime); } // reo_fast_memcard.cpp
+namespace reo_fast_network { void install(PS2Runtime& runtime); } // reo_fast_network.cpp
 namespace reo_file2_network {
 namespace {
 // Item/door claims, as File #1 (reo_missing_entries.cpp): online, picking up an
@@ -620,6 +621,7 @@ void install(PS2Runtime& runtime) {
     reo_fast_room_load::install(runtime); // instant scenario member reads (room-name screen)
     reo_boot_skip::install(runtime); // Start skips the boot logos, title splash and title movie
     reo_fast_memcard::install(runtime); // memory card saves/loads without the per-tick waits
+    reo_fast_network::install(runtime); // Network to the area list without the fixed waits
     runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x689F70u,nativeMotionCorrection);
     runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x6AF6A0u,nativeMotionReceive);
     runtime.registerFunction(0x1B6418, originalEntry1B6418);
