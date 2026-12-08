@@ -110,6 +110,7 @@ namespace reo_fast_room_load { void install(PS2Runtime& runtime); } // reo_fast_
 namespace reo_boot_skip { void install(PS2Runtime& runtime); } // reo_boot_skip.cpp
 namespace reo_fast_memcard { void install(PS2Runtime& runtime); } // reo_fast_memcard.cpp
 namespace reo_fast_network { void install(PS2Runtime& runtime); } // reo_fast_network.cpp
+namespace reo_online_character_select { void install(PS2Runtime& runtime); } // reo_online_character_select.cpp
 
 namespace reo_missing_entries {
 namespace {
@@ -966,5 +967,6 @@ void install(PS2Runtime& runtime) {
     reo_boot_skip::install(runtime); // Start skips the boot logos, title splash and title movie
     reo_fast_memcard::install(runtime); // memory card saves/loads without the per-tick waits
     reo_fast_network::install(runtime); // Network to the area list without the fixed waits
+    reo_online_character_select::install(runtime); // room screens open the full character select
 }
 } // namespace reo_missing_entries
