@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -80,7 +81,9 @@ class CompilerDiagnosticTests(unittest.TestCase):
                 # Link step
                 return subprocess.CompletedProcess(command, 0)
 
-            with patch.object(compile_game, 'run', side_effect=fake_run):
+            # compile_plan builds PATH from SYSTEMROOT; give non-Windows runners one.
+            with patch.dict(os.environ, {'SYSTEMROOT': str(root / 'Windows')}), \
+                    patch.object(compile_game, 'run', side_effect=fake_run):
                 compile_game.compile_plan(kit, gen, work, out, jobs=2)
 
             compile_cmds = [c for c in calls if '-c' in c]
@@ -120,7 +123,9 @@ class CompilerDiagnosticTests(unittest.TestCase):
                 stdout.write(b'unit0.cpp:1:1: error: unknown type name\n')
                 return subprocess.CompletedProcess(command, 1)
 
-            with patch.object(compile_game, 'run', side_effect=fake_run):
+            # compile_plan builds PATH from SYSTEMROOT; give non-Windows runners one.
+            with patch.dict(os.environ, {'SYSTEMROOT': str(root / 'Windows')}), \
+                    patch.object(compile_game, 'run', side_effect=fake_run):
                 with self.assertRaisesRegex(RuntimeError, 'unknown type name'):
                     compile_game.compile_plan(kit, gen, work, out, jobs=2)
             compile_cmds = [c for c in calls if '-c' in c]
