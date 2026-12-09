@@ -11,6 +11,7 @@
     <Compile Include="../GlobalItemCatalogue.cs" Link="Shared/GlobalItemCatalogue.cs" />
     <Compile Include="../DeveloperOptions.cs" Link="Shared/DeveloperOptions.cs" />
     <Compile Include="../LogTail.cs" Link="Shared/LogTail.cs" />
+    <Compile Include="../VulkanProbe.cs" Link="Shared/VulkanProbe.cs" />
     <Compile Include="../DiagnosticCapture.cs" Link="Shared/DiagnosticCapture.cs" />
     <Compile Include="../GameRemoval.cs" Link="Shared/GameRemoval.cs" />
     <Compile Include="../AssetExports.cs" Link="Shared/AssetExports.cs" />

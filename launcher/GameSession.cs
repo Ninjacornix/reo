@@ -17,6 +17,8 @@ public sealed class GameSession {
     TaskCompletionSource graphicsReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task WaitForGraphicsReadyAsync(TimeSpan timeout) => graphicsReady.Task.WaitAsync(timeout);
     public string? MovieStatus { get; private set; }
+    // Why the game runs with software rendering, or null when the GPU renderer is used.
+    public string? CompatibilityMode { get; private set; }
     public SlowdownSession? Performance { get; private set; }
     SlowdownStatus? performanceError;
     public SlowdownStatus? PerformanceStatus => Performance?.Status ?? performanceError;
@@ -269,6 +271,15 @@ public sealed class GameSession {
         Set("REO_VIF1_GPU_RESIDENT", "0");
         foreach (var pair in graphics.Environment)
             Set(pair.Key, pair.Value);
+        // Issue #130: without a usable Vulkan device the GPU renderer cannot start.
+        // Ask for the CPU renderer and OpenGL presentation up front, so the window
+        // is set up for the path that will actually draw.
+        var vulkan = VulkanProbe.Check();
+        CompatibilityMode = vulkan.Usable ? null : vulkan.Reason;
+        if (CompatibilityMode != null) {
+            Set("REO_GS_BACKEND", "software");
+            Set("REO_GS_GPU_PRESENT", "0");
+        }
         // Diagnostic routes drive the original menus themselves.
         foreach (var pair in IntroSkip.Environment(selectedGame.Id, settings.SkipIntro && diagnosticRoute == null))
             Set(pair.Key, pair.Value);

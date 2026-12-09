@@ -364,7 +364,8 @@ public partial class MainWindow : Window {
             UpdateRandomizerSeed();
             Status.Text = "Game running · Keep the launcher open for input" +
                           (game.RandomizerSeedSummary is { } seed ? " · " + seed : "") +
-                          (game.MovieStatus is { } movies ? " · " + movies : "");
+                          (game.MovieStatus is { } movies ? " · " + movies : "") +
+                          (game.CompatibilityMode != null ? " · Compatibility mode (no Vulkan driver)" : "");
         } catch (OperationCanceledException) {
             controller.SessionEnabled = false;
             Status.Text = "Import canceled.";
@@ -492,6 +493,7 @@ public partial class MainWindow : Window {
     }
     async void OnLoaded(object? sender, RoutedEventArgs e) {
         if (staticCapture) return;
+        _ = Task.Run(VulkanProbe.Check); // loads the graphics driver; keep it off the UI thread
         _ = DetectGraphicsCard();
         ReportUpdateResult();
         if (!args.Any(a => a.StartsWith("--test-") || a is "--smoke-launch" or "--screenshot" or

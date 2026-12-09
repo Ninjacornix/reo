@@ -14,6 +14,10 @@ available; the game-specific sections enable automatically after setup finishes.
 **No compiler installation, environment variables or terminal commands are
 required.** The Play page also checks for a Vulkan graphics driver and about
 10 GB of free disk space.
+Without a Vulkan driver (for example on older Intel HD graphics), Windows
+starts the game in **compatibility mode**: the processor draws the game and
+OpenGL 3.3 shows it. It works, but it is slower and may not reach full speed
+on older processors.
 Movies use CPU decoding by default. GPU decoding is available after its decoder
 passes the launcher check. CPU decoding needs a reasonably modern processor for full speed.
 PAL, Japanese and other executable revisions are currently unsupported.

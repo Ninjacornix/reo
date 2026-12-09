@@ -9,8 +9,9 @@ public partial class MainWindow {
     const long SetupSpace = 10L * 1024 * 1024 * 1024;
     // The game's Vulkan loader: Windows' system driver, MoltenVK on macOS, the Vulkan loader on Linux.
     bool VulkanInstalled() {
-        if (OperatingSystem.IsWindows())
-            return File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+        if (OperatingSystem.IsWindows()) // a real device check once the background probe finishes
+            return VulkanProbe.Cached?.Usable ??
+                   File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
                                             "vulkan-1.dll"));
         if (OperatingSystem.IsMacOS())
             return (PlatformPaths.NativeRecord(root)?.GetValueOrDefault("driver") is { } driver && File.Exists(driver)) ||
@@ -66,6 +67,13 @@ public partial class MainWindow {
         string iso = settings.GetGameSource(edition);
         var known = discCheck?.Matches(iso, edition) == true ? discCheck : readinessDiscChecks.GetValueOrDefault(edition);
         if (known?.Matches(iso, edition) != true) known = null;
+        // Ready to play; on Windows without a Vulkan device the game uses software rendering (#130).
+        var ready = vulkan ? ("", "", NextAction.None)
+                           : ("Compatibility mode",
+                              "No Vulkan graphics driver was found, so the game draws with the processor instead of " +
+                                  "the graphics card. It works, but it is slower and may not reach full speed. " +
+                                  "Install a Vulkan driver for full speed.",
+                              NextAction.Driver);
         return
             !Playable(edition) ? ("", "", NextAction.None)
             : importCancellation != null
@@ -79,14 +87,14 @@ public partial class MainWindow {
                       NextAction.Setup)
             : !built && LocalBuildKit && LocalGameBuild.DataFolderProblem(Settings.Home) is { } tooDeep
                 ? ("Choose a shorter folder", tooDeep, NextAction.Setup)
-            : !vulkan ? ("Update your graphics driver",
+            : !vulkan && !OperatingSystem.IsWindows() ? ("Update your graphics driver",
                          "The game needs a Vulkan graphics driver. Install the latest driver from your graphics card maker.",
                          NextAction.Driver)
             : !File.Exists(iso)
                 ? ("Choose your game source",
                    settings.UsesGamePak(edition) ? "Select a complete game PAK exported by this launcher." : "Select your own game ISO. " + DiscValidation.RequiredFor(edition),
                    NextAction.ChooseIso)
-            : DiscImport.Ready(settings, edition) && built ? ("", "", NextAction.None)
+            : DiscImport.Ready(settings, edition) && built ? ready
             : known == null
                 ? ("Checking your game source...", "This takes a few seconds.", NextAction.None)
             : !known.Ok ? ("This game source can't be used", known.Message, NextAction.ChooseIso)
@@ -96,7 +104,7 @@ public partial class MainWindow {
                        "(about 173 MB) and can take a while." +
                        (roomy ? "" : " Free up disk space first: about 10 GB is needed."),
                    NextAction.Build)
-                : ("", "", NextAction.None);
+                : ready;
     }
     static string NextStepActionLabel(NextAction action, bool invalidDisc, bool gamePak = false) => action switch {
         NextAction.Releases => "Open downloads", NextAction.Setup => "Game files",
