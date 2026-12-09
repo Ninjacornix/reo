@@ -279,6 +279,7 @@ public sealed class GameSession {
         if (CompatibilityMode != null) {
             Set("REO_GS_BACKEND", "software");
             Set("REO_GS_GPU_PRESENT", "0");
+            Set("REO_DEBUG_PANEL", "0"); // the OpenGL window otherwise shows the developer pane
         }
         // Diagnostic routes drive the original menus themselves.
         foreach (var pair in IntroSkip.Environment(selectedGame.Id, settings.SkipIntro && diagnosticRoute == null))
