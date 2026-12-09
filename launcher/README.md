@@ -179,6 +179,15 @@ Press **Ctrl+Enter** in the game to toggle borderless fullscreen. **Alt+F4** clo
 
 Keep the launcher open while playing. It minimizes if closed during a game, preserving the input connection. Only the selected input source controls player 1. Keyboard input is accepted while the launcher or its game is in the foreground. Device changes and bindings apply live; graphics settings apply next launch.
 
+### Starting from Steam or another shortcut
+
+The game executables need the launcher: it imports the disc, applies settings and feeds controller input. To start a game from Steam (Add a Non-Steam Game) or a desktop shortcut, point the shortcut at `Outbreak.Launcher.exe` and add a launch option:
+
+- `--play file1` starts File #1; `--play file2` starts File #2.
+- `--play` alone starts the game selected in the launcher.
+
+The launcher uses its saved settings, starts the game minimized and closes when the game exits normally. If the game cannot start or exits with an error, the launcher window opens and shows why. Set the game up in the launcher once before using a shortcut.
+
 The launcher copies and verifies the selected executable and dependencies in an immutable cache, installs its input adapter beside that copy, and leaves the source build untouched. The game opens without a console; stdout/stderr go to session logs. Original project icons identify the launcher and game window.
 
 The selected ISO is imported once without mounting. The original ISO stays available for direct sector reads; the supported ELF identity is checked before import. Required presentation shaders are copied from the selected native build. GPU-resident VU ownership is disabled in this launcher configuration because it conflicts with the async worker.
