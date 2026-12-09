@@ -7,7 +7,8 @@
 // unlocked NPCs). Here that row is gone and the confirm button reads "Character Select":
 // it opens the single-player character select (portraits, costumes with up/down, and the
 // extra slot leading to the NPC screen, one row per character type), and OK there continues
-// the original flow (create the room / enter it) with that character.
+// the original flow (create the room / enter it) with that character. Rooms take any
+// unlocked NPC in every scenario (originally only those the scenario's mask allowed).
 //
 // Network overlay (BIN/3.DAT, runtime id 4, base 58D000), room context 6E2ED0 (laid out as
 // in File #1): +4 chosen entry (half), +6 scenario, +A entry count, +E frontend phase, +F
@@ -78,6 +79,7 @@ void o3_00608820_0x608820(uint8_t*, R5900Context*, PS2Runtime*);
 void o3_00615570_0x615570(uint8_t*, R5900Context*, PS2Runtime*);
 void o3_0058F250_0x58f250(uint8_t*, R5900Context*, PS2Runtime*);
 void o1_0059EC30_0x59ec30(uint8_t*, R5900Context*, PS2Runtime*);
+void o1_0059C590_0x59c590(uint8_t*, R5900Context*, PS2Runtime*);
 
 namespace reo_online_character_select {
 namespace {
@@ -350,6 +352,34 @@ Choice confirmed(const uint8_t* rdram) {
     const uint16_t npc = get16(rdram, SetupNpc);
     if (npc) return {1, 0, uint8_t(npc)};
     return {0, rdram[SetupCostume], rdram[SetupCharacter]};
+}
+
+// The NPC screen lists every unlocked NPC under its base character (59C590: unlock mask
+// 2FEEB0). A room's entries (5EBFA0) use the same mask and, originally, the scenario's NPC
+// mask too; that mask now reads as all set (scenarioNpcMask), so a room offers every
+// unlocked NPC. Should an NPC still be missing from the room, it is dropped from those lists
+// here instead of being refused on OK, as the game itself drops an NPC from them (5A3320);
+// a character left without NPCs is skipped by the NPC screen (5A3220), as in single player
+// with few unlocks, and the extra slot counts what remains (59C490). The lists are rebuilt
+// each time the character screen starts (59DFF0 substate 0 -> 5A0380 -> 59C590), so the
+// builder is hooked (npcLists).
+void limitNpcs(uint8_t* rdram, uint32_t ws) {
+    unsigned kept = 0, dropped = 0;
+    for (uint32_t type = 0; type < 8; ++type) {
+        const uint32_t countAt = ws + WsTypeCounts + 4 * type, list = ws + WsTypeNpcs + 128 * type;
+        const uint32_t count = std::min<uint32_t>(get32(rdram, countAt), 32);
+        uint32_t out = 0;
+        for (uint32_t k = 0; k < count; ++k) {
+            const uint32_t npc = get32(rdram, list + 4 * k);
+            const Choice entry{1, 0, uint8_t(npc < 0x80 ? get16(rdram, NpcTable + 12 * npc) + 1 : 0)};
+            if (npc >= 0x80 || findEntry(rdram, entry) < 0) { ++dropped; continue; }
+            set32(rdram, list + 4 * out++, npc);
+        }
+        for (uint32_t k = out; k < 32; ++k) set32(rdram, list + 4 * k, 0xFFFFFFFFu);
+        set32(rdram, countAt, out);
+        kept += out;
+    }
+    if (verbose()) std::fprintf(stderr, "[CHAR-SELECT] NPC screen: %u NPCs the room offers, %u it does not\n", kept, dropped);
 }
 
 void restoreBytes(uint8_t* rdram, uint32_t address, const std::vector<uint8_t>& bytes) {
@@ -833,6 +863,25 @@ void selectionDraw(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     drawStats(rdram, ctx, runtime, ws, param);
 }
 
+// The scenario's NPC mask, 597EB0(scenario) = *(6E37C0) + 484 * scenario + 4 (16 bytes, one
+// bit per NPC table row), read only by the room entry builder 5EBFA0. File #2 rooms take any
+// unlocked NPC, in every scenario, so the mask reads as all set: 16 bytes in the network
+// overlay's code bytes (never read by the recompiled code), rewritten on every call.
+constexpr uint32_t AnyNpcMask = Scratch + 0x100;
+void scenarioNpcMask(uint8_t* rdram, R5900Context* ctx, PS2Runtime*) {
+    std::memset(rdram + AnyNpcMask, 0xFF, 16);
+    SET_GPR_U32(ctx, 2, AnyNpcMask);
+    returnToCaller(ctx);
+}
+
+// The selection's NPC list builder 59C590(workspace): an online selection keeps only the
+// NPCs its room offers (limitNpcs).
+void npcLists(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    const uint32_t ws = GPR_U32(ctx, 4);
+    o1_0059C590_0x59c590(rdram, ctx, runtime);
+    if (session.kind != Kind::None && ws == session.workspace) limitNpcs(rdram, ws);
+}
+
 // Overlay loader 134BC0(dat index): keep the single-player overlay's image, and mark
 // the network overlay's room panel (piece 11 ends the chain) when it is loaded.
 void loadOverlay(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
@@ -861,7 +910,7 @@ void install(PS2Runtime& runtime) {
         std::fprintf(stderr, "[CHAR-SELECT] disabled by REO_ONLINE_CHARACTER_SELECT=0\n");
         return;
     }
-    static_assert(ImageEnd <= SelectArea && SelectAreaEnd <= Scratch && Scratch + 0x80 <= NetworkCodeEnd &&
+    static_assert(ImageEnd <= SelectArea && SelectAreaEnd <= Scratch && AnyNpcMask + 16 <= NetworkCodeEnd &&
                   BoxRecord >= 0x5AE950 && PanelTextEnd <= 0x5AF430,
                   "image, selection area and scratch inside the network code bytes, apart");
     runtime.registerFunction(0x134BC0u, loadOverlay);
@@ -881,6 +930,8 @@ void install(PS2Runtime& runtime) {
     room(0x608820u, frontEnd);
     room(0x58F250u, lobbySmoke);
     room(0x615570u, lobbyLayers);
+    room(0x597EB0u, scenarioNpcMask);
     runtime.registerOverlayFunction(OverlayBase, OverlayMagic, 4u, SelectOverlay, 0x59EC30u, selectionDraw);
+    runtime.registerOverlayFunction(OverlayBase, OverlayMagic, 4u, SelectOverlay, 0x59C590u, npcLists);
 }
 } // namespace reo_online_character_select
