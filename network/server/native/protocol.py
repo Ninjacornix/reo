@@ -18,13 +18,18 @@ from opensnap.protocol.models import Endpoint
 MAGIC = b'REO2'
 VERSION = 1
 HEADER = struct.Struct('!4sBBHIIIIQ')
-HELLO, STATUS, MOTION, PING, PONG, WORLD_DIGEST, WORLD_REQUEST = range(1, 8)
+HELLO, STATUS, MOTION, PING, PONG, WORLD_DIGEST, WORLD_REQUEST, ENEMY_STATE = range(1, 9)
 LEGACY, READY, ENHANCED = range(3)
-CAP_BATCH, CAP_MOTION, CAP_CRITICAL, CAP_WORLD = 1, 2, 4, 8
-CAPABILITIES = CAP_BATCH | CAP_MOTION | CAP_CRITICAL | CAP_WORLD
+CAP_BATCH, CAP_MOTION, CAP_CRITICAL, CAP_WORLD, CAP_ENEMY = 1, 2, 4, 8, 16
+CAPABILITIES = CAP_BATCH | CAP_MOTION | CAP_CRITICAL | CAP_WORLD | CAP_ENEMY
 HELLO_BODY = struct.Struct('!QII')  # instance nonce, supported features, acknowledged room epoch
 STATUS_BODY = struct.Struct('!QII4I')  # nonce, common features, mode, roster
 MOTION_BODY = struct.Struct('!BBHfffH')  # slot, reserved, game room, xyz, yaw
+ENEMY_HEADER = struct.Struct('!HBB')  # game room, authority slot, enemy count
+ENEMY_ENTRY = struct.Struct('!BB4sHHHf3f3Hh')  # id, family, state, timers, motion, frame, xyz, angles, health
+MAX_ENEMIES = 32
+# Per-peer native packet budget: 30 Hz motion + 30 Hz enemy frames + HELLO/world.
+TOKEN_RATE, TOKEN_BURST = 90.0, 120.0
 MAX_PACKET = 1200
 LEASE_SECONDS = 5.0
 
@@ -42,7 +47,7 @@ class Peer:
     acknowledged: int = 0
     sequence: int | None = None
     slot: int | None = None
-    tokens: float = 40.0
+    tokens: float = 120.0
     token_time: float = 0.0
     world_request_at: float = -1e9
 
@@ -199,7 +204,7 @@ class NativeRooms:
         if (peer is None or state is None or state.mode != ENHANCED or
                 now - peer.seen > LEASE_SECONDS or room_id != session.room_id or epoch != state.epoch):
             return self._reject()
-        peer.tokens = min(40.0, peer.tokens + max(0, now - peer.token_time) * 30)
+        peer.tokens = min(TOKEN_BURST, peer.tokens + max(0, now - peer.token_time) * TOKEN_RATE)
         peer.token_time = now
         if peer.tokens < 1:
             return self._reject()
@@ -230,6 +235,8 @@ class NativeRooms:
                     targets.append((target.endpoint, data))
             self.forwarded += len(targets)
             return targets
+        if kind == ENEMY_STATE:
+            return self._enemy_state(data, body, sid, peer, state, room_id, sequence, now)
         if kind != MOTION or not state.features & CAP_MOTION or len(body) != MOTION_BODY.size:
             return self._reject()
         slot, reserved, game_room, x, y, z, yaw = MOTION_BODY.unpack(body)
@@ -242,6 +249,41 @@ class NativeRooms:
         if peer.sequence is not None and not 0 < ((sequence - peer.sequence) & 0xffffffff) < 0x80000000:
             return self._reject()
         peer.slot, peer.sequence = slot, sequence
+        targets = []
+        for recipient in state.members:
+            other = self.peers.get(recipient)
+            target = self.engine._sessions.get(recipient)
+            if (recipient != sid and other is not None and target is not None and target.room_id == room_id
+                    and now - other.seen <= LEASE_SECONDS):
+                targets.append((target.endpoint, data))
+        self.forwarded += len(targets)
+        return targets
+
+    def _enemy_state(self, data, body, sid, peer, state, room_id, sequence, now):
+        # Owner-authoritative enemy frame. The game room owner is not known here;
+        # a sender may only claim authority for its own player slot, which its
+        # motion stream already bound. Receivers verify the claim against their
+        # own room-owner table before applying anything.
+        if not state.features & CAP_ENEMY or len(body) < ENEMY_HEADER.size:
+            return self._reject()
+        game_room, authority, count = ENEMY_HEADER.unpack_from(body)
+        if (game_room >= 128 or authority >= 4 or count > MAX_ENEMIES or
+                len(body) != ENEMY_HEADER.size + count * ENEMY_ENTRY.size):
+            return self._reject()
+        if peer.slot is None or peer.slot != authority:
+            return self._reject()
+        ids = set()
+        for index in range(count):
+            entry = ENEMY_ENTRY.unpack_from(body, ENEMY_HEADER.size + index * ENEMY_ENTRY.size)
+            enemy_id, frame, xyz = entry[0], entry[6], entry[7:10]
+            if enemy_id in ids or not all(math.isfinite(v) and abs(v) < 1e7 for v in xyz):
+                return self._reject()
+            if not math.isfinite(frame) or abs(frame) >= 1e6:
+                return self._reject()
+            ids.add(enemy_id)
+        if peer.sequence is not None and not 0 < ((sequence - peer.sequence) & 0xffffffff) < 0x80000000:
+            return self._reject()
+        peer.sequence = sequence
         targets = []
         for recipient in state.members:
             other = self.peers.get(recipient)

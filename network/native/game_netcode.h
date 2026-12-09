@@ -35,17 +35,25 @@ inline bool correction(uint8_t* ram,const GameLayout& g,uint32_t actor) {
     const auto room=read<uint16_t>(ram,g.room);
     if (slot==ram[g.local] || !ram[actor] || ram[actor+2] || ram[actor+3]!=slot || read<uint16_t>(ram,actor+0x1e2)!=room)
         return false;
-    Motion target;
-    if (!runtime().target(slot,room,nowUs(),target)) return false;
+    Motion target, next;
+    if (!runtime().target(slot,room,nowUs(),target,&next)) return false;
     // Feed the original target record. Its updater still checks animation states,
     // collision, authority, active/local status and scripted movement exceptions.
+    // The updater (6647F0) moves 1/remaining of the way, then picks the walk
+    // animation (663C00) from the bearing current -> target against the facing.
+    // With 1 step left the actor landed exactly on the target, the bearing came
+    // from a zero vector and only the facing decided: in some directions the
+    // remote player walked backward (substate 9) while moving forward. Aim one
+    // update ahead with 2 steps: the actor still advances one update's movement
+    // (same speed classification) and the bearing is the real direction.
     for(size_t i=0;i<3;++i) {
-        write(ram,actor+g.target+uint32_t(i*4),target.xyz[i]);
+        write(ram,actor+g.target+uint32_t(i*4),next.xyz[i]);
         write<uint32_t>(ram,actor+g.target+12+uint32_t(i*4),0);
     }
-    write(ram,actor+g.targetYaw,target.yaw);
-    write<uint16_t>(ram,actor+g.remaining,1);
+    write(ram,actor+g.targetYaw,next.yaw);
+    write<uint16_t>(ram,actor+g.remaining,2);
     write<uint16_t>(ram,actor+g.remaining-2,0);
+    (void)target;
     return true;
 }
 // Preserve the non-motion fields and the original receiver's stateful actions.
@@ -89,11 +97,36 @@ class MotionRecord {
     std::array<uint8_t,14> saved_{};
 };
 // Changes/restores only our exact value. Server-supplied non-default tuning wins.
+// Do not lower this to 0. The send pump (File #1 1C7510) flushes the reliable
+// queue (1C72F0) first and skips the unreliable queue (1C7400) for that call
+// whenever the reliable send returns -1 (e.g. a full SDK window). At 0 the
+// owner attempted a reliable send on every call, and each failure starved the
+// unreliable lane that carries enemy movement/state: in a two-player test the
+// non-owner's enemies idled and rarely aggroed. 100 ms is RC2's validated value;
+// fast enemy state uses the separate REO2 stream instead (enemy_sync.cpp).
 inline void cadence(uint8_t* ram,const GameLayout& g,bool enabled) {
     const uint32_t bits=read<uint32_t>(ram,g.interval);
     const uint32_t fast=0x3dcccccdu; // 100 ms batch opportunities, not world tick rate.
     if (enabled && bits==0x3f000000u) write(ram,g.interval,fast);
     else if (!enabled && bits==fast) write<uint32_t>(ram,g.interval,0x3f000000u);
+}
+// File #1 only. 1C6C10 moves queued outgoing packets into the send cursors
+// (class 4 / other) and into the host's own receive cursor (1C6E70) only once its
+// elapsed time 335074 reaches the constant at 252D70: 0.2667 s, i.e. 8 updates.
+// Every original message, item and door claims included, waited up to that long
+// before any batch could carry it, so the 100 ms batch interval above never
+// applied. In the ninth test the client's datagrams left every 260-300 ms, and
+// each item-claim leg took 233-267 ms, even for the host's own claim. Only 1C6C10
+// reads this constant. Changes/restores only our exact value.
+// File #2 has the same routine (1F24D0) with its constant at 268A18 (same value)
+// and elapsed time at 367BD4.
+inline constexpr uint32_t File1Partition=0x252d70, File1PartitionElapsed=0x335074;
+inline constexpr uint32_t File2Partition=0x268a18, File2PartitionElapsed=0x367bd4;
+inline void partitionCadence(uint8_t* ram,bool enabled,uint32_t constant=File1Partition) {
+    const uint32_t original=0x3e888889u, fast=0x3db851ecu; // 0.2667 s -> 0.09 s (three updates)
+    const uint32_t bits=read<uint32_t>(ram,constant);
+    if (enabled && bits==original) write(ram,constant,fast);
+    else if (!enabled && bits==fast) write<uint32_t>(ram,constant,original);
 }
 inline uint32_t eventReliability(const uint8_t* ram,const GameLayout& g,uint32_t group,uint32_t record,uint32_t mode) {
     if ((mode!=2 && mode!=3) || record>0x2000000u-2 || ram[record+1]<2 || record>0x2000000u-ram[record+1]) return mode;
