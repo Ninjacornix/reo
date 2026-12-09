@@ -189,6 +189,16 @@ internal static class HeadlessChecks {
         File.WriteAllText(Path.Combine(output,"visual-brushes.txt"),string.Join("\n",window.GetVisualDescendants().OfType<Avalonia.Controls.Control>().Select(c=>$"{c.GetType().Name} {c.Name} {c.Bounds} bg={c.GetValue(TemplatedControl.BackgroundProperty)}")));
         if(OperatingSystem.IsWindows()&&Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true")
             Console.WriteLine("::notice title=GDI metrics Segoe UI (size:height/ascent/descent)::"+Compatibility.GdiText.Metrics("Segoe UI"));
+        // --play from a shortcut (#132): refusals never start a game and leave the window up with the reason.
+        string selectedGame=window.settings.SelectedGame;
+        var play=window.PlayFromCommandLine("file3");
+        while(!play.IsCompleted){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}
+        Check(play.IsCompletedSuccessfully&&window.Status.Text!.Contains("unknown game")&&window.settings.SelectedGame==selectedGame&&
+              window.WindowState!=WindowState.Minimized&&!window.game.Running,"--play accepted an unknown game.");
+        play=window.PlayFromCommandLine("file2");
+        while(!play.IsCompleted){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}
+        Check(play.IsCompletedSuccessfully&&window.Status.Text!.StartsWith("Set up Outbreak: File #2")&&
+              window.WindowState!=WindowState.Minimized&&!window.game.Running,"--play without game files did not explain the missing setup: "+window.Status.Text);
         window.Close();
         File.WriteAllText(Path.Combine(output,"report.json"),JsonSerializer.Serialize(new{passed=true,pages=12,checks,mediaChecked}));
         return 0;
