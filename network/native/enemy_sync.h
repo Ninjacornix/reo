@@ -37,6 +37,22 @@ bool enemyRoomOwnerOverride(const uint8_t* ram, uint32_t room, int32_t& owner, b
 // must not be sent because this machine only replays the owner's enemy.
 bool enemySuppressPublish(const uint8_t* ram, uint32_t actor, bool file2);
 
+// Around the File #2 selector motion setters (o2 5C7280 = 0, 5C7390 = 1,
+// 662310 = 2): records which call produced each enemy's current motion, so the
+// owner can send it and a puppet can repeat it (File #1: inert).
+class EnemyMotionCall {
+  public:
+    // blend: the call's blend in frames (f13, or a2 for 662310).
+    EnemyMotionCall(const uint8_t* ram, uint32_t actor, unsigned setter, uint32_t selector, float blend, bool file2);
+    void finish(bool returnedNormally);
+  private:
+    const uint8_t* ram_ = nullptr;
+    uint32_t actor_ = 0, selector_ = 0;
+    unsigned slot_ = 0, setter_ = 0;
+    uint8_t blend_ = 0;
+    bool locked_ = false;
+};
+
 // Around the original inbound enemy message dispatcher (o2 63ACA0). The original
 // writes positions immediately (the visible teleport); for puppets the pose is
 // restored afterwards and all non-pose effects (health, flags, records) are kept.

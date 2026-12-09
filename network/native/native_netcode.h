@@ -27,7 +27,7 @@ struct EnemySample {
     uint8_t family = 0;              // actor class/family byte, actor +3
     std::array<uint8_t, 4> state{};  // actor +8..+B: primary, secondary, phase A, B
     uint16_t timerC = 0, timerE = 0; // actor +C, +E
-    uint16_t motion = 0;             // primary animation track motion key, actor +1F2
+    uint16_t motion = 0;             // primary animation track motion key, actor +1F2 (File #2: or its selector call, enemy_sync.cpp motionOf)
     float frame = 0;                 // primary animation track frame, actor +1E4
     std::array<float, 3> xyz{};      // actor +38
     std::array<uint16_t, 3> angles{};// actor +90/+92/+94

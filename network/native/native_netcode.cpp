@@ -228,7 +228,12 @@ bool State::enemyTargets(uint16_t room,uint8_t authority,uint64_t now,EnemyFrame
             const auto* n=findEnemy(b->frame,e.id);
             if (!n || n->family!=e.family) continue;
             for (size_t k=0;k<3;++k) e.xyz[k]=lerp(e.xyz[k],n->xyz[k],alpha);
-            for (size_t k=0;k<3;++k) e.angles[k]=lerpAngle(e.angles[k],n->angles[k],alpha);
+            // A turn of more than 90 degrees between two updates is a snap on the
+            // owner (the lioness's 2.7/2.8 flips +92 by 180 degrees as her turn motion
+            // ends): keep it a snap, with the discrete state of the same frame.
+            for (size_t k=0;k<3;++k)
+                if (std::abs(int(int16_t(uint16_t(n->angles[k]-e.angles[k]))))<=0x4000)
+                    e.angles[k]=lerpAngle(e.angles[k],n->angles[k],alpha);
             // Discrete state comes from the frame active at the target time. The
             // animation frame blends only inside the same motion without wrap.
             if (n->motion==e.motion && n->frame>=e.frame) e.frame=lerp(e.frame,n->frame,alpha);

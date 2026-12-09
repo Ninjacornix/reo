@@ -41,6 +41,9 @@ void o2_006E94F0_0x6e94f0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_00682E80_0x682e80(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_007545C0_0x7545c0(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_00754DD0_0x754dd0(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_005C7280_0x5c7280(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_005C7390_0x5c7390(uint8_t*, R5900Context*, PS2Runtime*);
+void o2_00662310_0x662310(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_0013B880_0x13b880(uint8_t*, R5900Context*, PS2Runtime*);
 void o2_0060CB30_0x60cb30(uint8_t*, R5900Context*, PS2Runtime*);
 namespace reo_fast_room_load { void install(PS2Runtime& runtime); } // reo_fast_room_load.cpp
@@ -347,6 +350,16 @@ void nativeEnemyReceive(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
     o2_00754DD0_0x754dd0(rdram,ctx,runtime);
     guard.finish(ctx->pc==returnPc);
 }
+// Selector motion setters (enemy_sync.h EnemyMotionCall): 5C7280 and 5C7390 take
+// (actor, selector, f12 start, f13 blend), 662310 (actor, selector, a2 blend, f12).
+template<unsigned Setter, void (*Original)(uint8_t*, R5900Context*, PS2Runtime*)>
+void nativeMotionSetter(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
+    const uint32_t returnPc=GPR_U32(ctx,31);
+    const float blend=Setter==2 ? float(int32_t(GPR_U32(ctx,6))) : ctx->f[13];
+    reo_network::native::EnemyMotionCall call(rdram,GPR_U32(ctx,4),Setter,GPR_U32(ctx,5),blend,true);
+    Original(rdram,ctx,runtime);
+    call.finish(ctx->pc==returnPc);
+}
 void nativeMotionCorrection(uint8_t* rdram,R5900Context* ctx,PS2Runtime* runtime) {
     reo_network::native::correction(rdram,reo_network::native::File2,GPR_U32(ctx,4));
     o2_00689F70_0x689f70(rdram,ctx,runtime);
@@ -619,6 +632,9 @@ void install(PS2Runtime& runtime) {
     runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x682E80u,nativeEnemyIntegrate);
     runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x754DD0u,nativeEnemyReceive);
     runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x7545C0u,nativeEnemyPublish);
+    runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x5C7280u,nativeMotionSetter<0,o2_005C7280_0x5c7280>);
+    runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x5C7390u,nativeMotionSetter<1,o2_005C7390_0x5c7390>);
+    runtime.registerOverlayFunction(0x58D000u,0x336F574Du,4u,3u,0x662310u,nativeMotionSetter<2,o2_00662310_0x662310>);
     reo_fast_room_load::install(runtime); // instant scenario member reads (room-name screen)
     reo_boot_skip::install(runtime); // Start skips the boot logos, title splash and title movie
     reo_fast_memcard::install(runtime); // memory card saves/loads without the per-tick waits

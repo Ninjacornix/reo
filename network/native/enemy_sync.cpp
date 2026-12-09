@@ -66,8 +66,17 @@ constexpr uint32_t Rendered = 0x1;
 // it for an update or two (1 -> 5.0 -> 6.0). Treated as a spawn, the puppet stopped
 // following for up to SpawnStageCatchUp updates while the local AI ran, then slid
 // back into the owner's pose: the boss "sliding" on the other screen.
+// File #2 (family -> class tick through halfwords 766EE0 and words 766FB0): family
+// 43 runs the same boss class there (721440, primary 5 at 723960: no owner gate,
+// C48 or visibility write in any of its stages), and the lion (family 0x21, class
+// 6EA6D0, primary table 78AE90) uses 5.0 (6EEB70) as a two-second stance between
+// attacks (motion, timer E, then 6F0D50 back to its action). The 2026-12-08 Wild
+// Things test had the lioness enter 5.0 after most attacks on the owner; the
+// puppet left the stream for those two seconds each time. The elephant (0x20,
+// 61F210) keeps primary 5 as its real room entry (5.6 hidden, 5.5 shows it and
+// clears C48), as do the zombies.
 bool spawnState(uint8_t family, uint8_t primary) {
-    return primary == SpawnPrimary && (IsFile2 || family != 43);   // the family 43 boss is File #1's
+    return primary == SpawnPrimary && family != 43 && !(IsFile2 && family == 0x21);
 }
 // The primary-5 activation waits are owner-gated: 620AE0 (and 6084C0/86C0 in
 // other families) leave them only when 1B0240(room) is the local slot and the
@@ -148,6 +157,13 @@ constexpr uint64_t GapFreshUs = 200000;
 template<class T> T get(const uint8_t* ram, uint32_t at) { T v; std::memcpy(&v, ram + at, sizeof(v)); return v; }
 template<class T> void put(uint8_t* ram, uint32_t at, T v) { std::memcpy(ram + at, &v, sizeof(v)); }
 
+// File #2 motions are chosen by selector, not by key (see setMotionFile2): the
+// last selector setter call of each enemy slot, recorded by EnemyMotionCall.
+struct MotionCall {
+    bool valid = false;
+    uint8_t setter = 0, family = 0, blend = 0;   // blend in frames, 0..31
+    uint16_t selector = 0, key = 0;   // key = track 0 right after the call
+};
 struct Puppet {
     bool active = false;          // following the owner's stream this update
     bool predicting = false;      // a local hit reaction is playing ahead of the owner
@@ -172,6 +188,10 @@ struct Puppet {
     bool guarded = false;
     std::array<uint8_t, 0x1a0> anim{};
     uint16_t motion = 0;
+    MotionCall call{};
+    // Owner frame advance per update for the motion being followed (writeFrames).
+    uint16_t lastMotion = 0;
+    float lastFrame = 0, frameStep = 0;
 };
 // Who placed each enemy on the last update, for the jump diagnostics.
 enum Role : uint8_t { RoleNone, RoleOwner, RoleLocal, RolePuppet, RoleLinked, RolePredicting, RoleSpawn,
@@ -193,6 +213,7 @@ struct Guest {
     std::array<uint8_t, 50> spawnLag{};  // updates the owner's spawn stage has been ahead
     std::array<uint8_t, 50> role{};      // Role of each slot on the current update
     std::array<Seen, 50> seen{};         // pose seen at the previous update start
+    std::array<MotionCall, 50> motionCalls{};  // File #2 (MotionCall)
     EnemyStats stats{};
     uint16_t room = 0xffff;
     bool authority = false;       // this machine is the effective enemy owner
@@ -359,13 +380,35 @@ const EnemySample* find(const EnemyFrame& f, uint8_t id, uint8_t family) {
         if (f.enemies[i].id == id && f.enemies[i].family == family) return &f.enemies[i];
     return nullptr;
 }
+// File #2 motion field on the wire: the raw track-0 key (below 7D0, the limit of
+// 5A86F0), or SelectorMotion | setter << 13 | blend << 8 | selector while that
+// key still comes from the enemy's last selector call (MotionCall,
+// MotionSetters). The blend matters: the lioness ends her turn (2.7/2.8) with an
+// unblended switch to her stance together with a 180-degree flip of +92.
+constexpr uint16_t SelectorMotion = 0x8000, SelectorBits = 0xff, BlendShift = 8, BlendBits = 0x1f,
+    SelectorIdentity = 0xe0ff;   // the call without its blend
+uint16_t motionOf(const uint8_t* ram, uint32_t actor) {
+    const uint16_t key = get<uint16_t>(ram, actor + MotionKey);
+    unsigned slot;
+    if (!IsFile2 || !slotOf(Game, actor, slot)) return key;
+    const auto& c = guest.motionCalls[slot];
+    if (!c.valid || c.key != key || c.family != ram[actor + Family] || c.selector > SelectorBits) return key;
+    return uint16_t(SelectorMotion | (unsigned(c.setter) << 13) | (unsigned(c.blend & BlendBits) << BlendShift) |
+                    c.selector);
+}
+// The actor already plays the owner's motion (same key, or same selector call).
+bool sameMotion(const uint8_t* ram, uint32_t actor, uint16_t owner) {
+    if (IsFile2 && (owner & SelectorMotion))
+        return (motionOf(ram, actor) & SelectorIdentity) == (owner & SelectorIdentity);
+    return get<uint16_t>(ram, actor + MotionKey) == owner;
+}
 void capture(const uint8_t* ram, uint32_t actor, EnemySample& e) {
     e.id = ram[actor + Spawn];
     e.family = ram[actor + Family];
     for (size_t k = 0; k < 4; ++k) e.state[k] = ram[actor + StateBytes + k];
     e.timerC = get<uint16_t>(ram, actor + TimerC);
     e.timerE = get<uint16_t>(ram, actor + TimerE);
-    e.motion = get<uint16_t>(ram, actor + MotionKey);
+    e.motion = motionOf(ram, actor);
     e.frame = get<float>(ram, actor + MotionFrame);
     for (size_t k = 0; k < 3; ++k) e.xyz[k] = get<float>(ram, actor + Position + uint32_t(k * 4));
     for (size_t k = 0; k < 3; ++k) e.angles[k] = get<uint16_t>(ram, actor + Angles + uint32_t(k * 2));
@@ -397,6 +440,39 @@ std::array<float, 3> nextPosition(const uint8_t* ram, uint32_t actor, Puppet& p)
     return xyz;
 }
 bool sameAction(const uint8_t* a, const std::array<uint8_t, 4>& b) { return a[0] == b[0] && a[1] == b[1]; }
+// The owner's frame goes to track 0 and, in File #2, to every other track playing
+// the same motion key (the setters configure all tracks from one call and 5A9060
+// advances them together; track count +522, as 5A94D0 reads it). With track 0
+// alone, a puppet whose local handler left the owner's action on every update
+// had all other tracks frozen by the same-update revert (enemyIntegrate restores
+// the tracks as they were at the update start): the lioness of the 2026-12-09 test
+// walked her path toward the player (1.2 phase 4, owner) while her local 1.2 kept
+// deciding to attack (6F13C0, 30 reverts a second), so she slid without moving
+// her legs.
+// The class tick changed the puppet's motion after the update-start snapshot:
+// another key on any track, another current selector (+520) or a recorded setter
+// call (File #2 MotionCall).
+bool motionTouched(const uint8_t* ram, uint32_t actor, unsigned slot, const Puppet& p) {
+    if (get<uint16_t>(ram, actor + CurrentMotion) != p.motion) return true;
+    for (uint32_t key = MotionKey - AnimBlock; key + 2 <= AnimBytes; key += 0x20) {
+        uint16_t before;
+        std::memcpy(&before, p.anim.data() + key, sizeof(before));
+        if (get<uint16_t>(ram, actor + AnimBlock + key) != before) return true;
+    }
+    const auto& now = guest.motionCalls[slot];
+    return now.valid != p.call.valid || now.setter != p.call.setter || now.selector != p.call.selector ||
+        now.key != p.call.key || now.blend != p.call.blend;
+}
+constexpr uint32_t TrackCountFile2 = 0x522;
+void writeFrames(uint8_t* ram, uint32_t actor, float frame) {
+    put<float>(ram, actor + MotionFrame, frame);
+    if (!IsFile2) return;
+    const uint16_t key = get<uint16_t>(ram, actor + MotionKey);
+    const unsigned tracks = std::min<unsigned>(ram[actor + TrackCountFile2], AnimBytes / 0x20);
+    for (unsigned i = 1; i < tracks; ++i)
+        if (get<uint16_t>(ram, actor + MotionKey + 0x20 * i) == key)
+            put<float>(ram, actor + MotionFrame + 0x20 * i, frame);
+}
 // Bring a local primary-5 enemy to the owner's spawn stage the way the stage
 // transitions themselves do: C2B and its runtime mirror first. Leaving primary 5
 // also makes it visible, as every wait/rise stage does in its first phase.
@@ -565,11 +641,46 @@ public:
         return context_->pc == ReturnPc;
     }
 };
-// File #2 picks one of several motion banks per selector (setter 5C7390: banks at
-// +514 + 4*bank, selector stored at +520), so a bare motion key has no bank there:
-// puppets keep their local motion when it differs (the frame still follows when
-// the key matches).
-bool motionSetterDisabled = IsFile2;
+bool motionSetterDisabled = false;
+// File #2 sets enemy motions by selector, through one of three setters that all
+// read the family's table *(7837A0 + 4*family):
+//   5C7280(actor, selector, f12 start, f13 blend): 12-byte entries, bank index
+//          byte +0 (bank *(actor + 514 + 4*index)), keys +8 (track 0) / +A (track 1);
+//   5C7390(same arguments): 8-byte entries, bank byte +0, keys +4 / +6;
+//   662310(actor, selector, a2 integer blend, f12 start): 6-byte entries, key +4
+//          on every track, bank +51C.
+// Zombies use 5C7280 (6D85A0..), the elephant 5C7390 (through 624B00), the lion
+// and the family 43 boss 662310 (6F18A0, 7279B0); each is followed by 5A94D0. A
+// bare key does not say which bank it plays from, so File #2 puppets kept their
+// own motion until 2026-12-09. Handlers pick the next motion when they change
+// phase (elephant 1.13: 624B00 selector 12, then 4 at the end of phase 1); the
+// puppet's phase comes from the owner, so it skipped those changes and moved on
+// the owner's path with a stale motion (the elephant and lioness "sliding toward
+// me without animation" in the Wild Things test, 27% of puppet updates
+// mismatched). Now the owner sends its last selector call (motionOf) and the
+// puppet repeats that call.
+constexpr uint32_t MotionTables = 0x7837a0, ActivateTracksFile2 = 0x5a94d0, MotionBanks = 0x514;
+constexpr std::array<uint32_t, 3> MotionSetters{0x5c7280, 0x5c7390, 0x662310};
+constexpr std::array<uint32_t, 3> MotionEntryBytes{12, 8, 6};
+// false only when the setters cannot be called; usable = false when the motion is
+// a bare key or its table entry / bank does not check out here (left unchanged).
+bool setMotionFile2(uint8_t* ram, Calls& calls, uint32_t actor, uint16_t motion, float start, bool& usable) {
+    usable = false;
+    const unsigned setter = (motion >> 13) & 3;
+    const uint32_t selector = motion & SelectorBits, blend = (motion >> BlendShift) & BlendBits;
+    if (!(motion & SelectorMotion) || setter >= MotionSetters.size()) return true;
+    const uint32_t table = get<uint32_t>(ram, MotionTables + 4 * ram[actor + Family]);
+    if (table < 0x100000 || table + MotionEntryBytes[setter] * (selector + 1) > RamBytes) return true;
+    const int bank = setter == 2 ? 2 : int(int8_t(ram[table + MotionEntryBytes[setter] * selector]));
+    const uint32_t bankAddress = bank >= 0 && bank <= 2 ? get<uint32_t>(ram, actor + MotionBanks + 4 * uint32_t(bank)) : 0;
+    if (bankAddress < 0x100000 || bankAddress > RamBytes - 2) return true;
+    usable = true;
+    // The owner's blend: 662310 takes it as an integer in a2, the others in f13.
+    const bool set = setter == 2
+        ? calls.call(MotionSetters[setter], actor, selector, blend, 0, start)
+        : calls.call(MotionSetters[setter], actor, selector, 0, 0, start, float(blend));
+    return set && calls.call(ActivateTracksFile2, actor);
+}
 // Same steps as the original selector-based setter 6346C0, with the owner's
 // motion key directly: configure every unlocked track, store the key, then
 // activate the track banks (6C0400 / 68A5D0 follow 6346C0 with 58C7B0).
@@ -885,14 +996,31 @@ void enemyUpdateBegin(uint8_t* ram, R5900Context* context, PS2Runtime* guestRunt
             s[2] = t->state[2]; s[3] = t->state[3];
             put<uint16_t>(ram, actor + TimerC, t->timerC);
             put<uint16_t>(ram, actor + TimerE, t->timerE);
-            if (get<uint16_t>(ram, actor + MotionKey) == t->motion) {
-                put<float>(ram, actor + MotionFrame, t->frame);
+            if (sameMotion(ram, actor, t->motion)) {
+                // File #2: one owner advance behind, since this update's class tick
+                // advances it again (5A9060). Shown one step ahead, a puppet ended
+                // its motions before the owner did and ran the phase change on its
+                // own: the lioness left her turn for her stance still facing the old
+                // way ("she slides, then snaps backward").
+                if (p.lastMotion == t->motion) {
+                    const float step = t->frame - p.lastFrame;
+                    if (step > 0 && step < 8) p.frameStep = step;
+                } else {
+                    p.frameStep = 0;
+                }
+                p.lastMotion = t->motion; p.lastFrame = t->frame;
+                writeFrames(ram, actor, IsFile2 ? std::max(0.0f, t->frame - p.frameStep) : t->frame);
                 p.mismatchTicks = 0;
             } else {
                 ++guest.stats.motionMismatches;
                 // Apply the owner's motion directly instead of replaying the
-                // action's entry phase (which can run local side effects).
-                if (++p.mismatchTicks >= 2 && motionCount < motionQueue.size()) motionQueue[motionCount++] = slot;
+                // action's entry phase (which can run local side effects). File #2
+                // can only repeat a selector call (setMotionFile2).
+                // File #2 applies it at once: a puppet's phase comes from the owner,
+                // so its own handler does not pick the owner's next motion.
+                if (++p.mismatchTicks >= (IsFile2 ? 1u : 2u) && motionCount < motionQueue.size() &&
+                    (!IsFile2 || (t->motion & SelectorMotion)))
+                    motionQueue[motionCount++] = slot;
             }
         }
         p.written = {s[0], s[1], s[2], s[3]}; p.hasWritten = true;
@@ -906,11 +1034,16 @@ void enemyUpdateBegin(uint8_t* ram, R5900Context* context, PS2Runtime* guestRunt
             for (unsigned i = 0; i < motionCount; ++i) {
                 const unsigned slot = motionQueue[i];
                 auto& p = guest.puppets[slot];
-                if (!setMotion(ram, calls, actorAt(g, slot), p.target.motion, p.target.frame)) {
+                bool usable = true;
+                const bool callable = IsFile2
+                    ? setMotionFile2(ram, calls, actorAt(g, slot), p.target.motion, p.target.frame, usable)
+                    : setMotion(ram, calls, actorAt(g, slot), p.target.motion, p.target.frame);
+                if (!callable) {
                     motionSetterDisabled = true;
                     std::fprintf(stderr, "[ENEMY-SYNC] direct motion setter unavailable; puppets keep local motions\n");
                     break;
                 }
+                if (!usable) continue;
                 p.mismatchTicks = 0;
                 ++guest.stats.motionSets;
             }
@@ -926,6 +1059,7 @@ void enemyUpdateBegin(uint8_t* ram, R5900Context* context, PS2Runtime* guestRunt
             ram[actor + StateBytes + 1] != p.written[1]) continue;
         std::memcpy(p.anim.data(), ram + actor + AnimBlock, AnimBytes);
         p.motion = get<uint16_t>(ram, actor + CurrentMotion);
+        p.call = guest.motionCalls[slot];
         p.guarded = true;
     }
     poseUnintegrated(ram, g);
@@ -950,8 +1084,16 @@ void enemyIntegrate(uint8_t* ram, uint32_t actor, bool file2) {
             for (size_t k = 0; k < 4; ++k) s[k] = p.written[k];
             put<uint16_t>(ram, actor + TimerC, p.target.timerC);
             put<uint16_t>(ram, actor + TimerE, p.target.timerE);
-            std::memcpy(ram + actor + AnimBlock, p.anim.data(), AnimBytes);
-            put<uint16_t>(ram, actor + CurrentMotion, p.motion);
+            // File #2: the tracks only when the departure changed the motion. A
+            // decision that only picked a new action (the lioness's 6F13C0 draws
+            // 7.0 / 2.x from a table and still advances the walk through 5A9060)
+            // keeps this update's advance; restoring it as well 30 times a second
+            // froze her frame and motion blend while she walked toward the player.
+            if (!IsFile2 || motionTouched(ram, actor, slot, p)) {
+                std::memcpy(ram + actor + AnimBlock, p.anim.data(), AnimBytes);
+                put<uint16_t>(ram, actor + CurrentMotion, p.motion);
+                guest.motionCalls[slot] = p.call;
+            }
             ++guest.stats.localReverts;
         }
         p.guarded = false;
@@ -1035,6 +1177,26 @@ bool enemySuppressPublish(const uint8_t* ram, uint32_t actor, bool file2) {
     if (!kinematic(ram[PublishScratch])) return false;
     ++guest.stats.suppressed;
     return true;
+}
+
+EnemyMotionCall::EnemyMotionCall(const uint8_t* ram, uint32_t actor, unsigned setter, uint32_t selector, float blend,
+                                 bool file2) {
+    unsigned slot;
+    if (!IsFile2 || file2 != IsFile2 || !ram || setter >= MotionSetters.size() || !slotOf(Game, actor, slot)) return;
+    ram_ = ram; actor_ = actor; slot_ = slot; setter_ = setter; selector_ = selector & 0xffff;
+    blend_ = uint8_t(std::clamp(std::lround(std::isfinite(blend) ? blend : 0.0f), 0l, long(BlendBits)));
+    // A locked track 0 keeps its motion (the setters skip it), so the call does
+    // not describe what it plays.
+    locked_ = ram[actor + TrackLocked] != 0;
+}
+void EnemyMotionCall::finish(bool returnedNormally) {
+    if (!ram_) return;
+    auto& c = guest.motionCalls[slot_];
+    c = {};
+    const uint8_t family = ram_[actor_ + Family];
+    if (!returnedNormally || locked_ || get<uint32_t>(ram_, MotionTables + 4 * family) == 0) return;
+    c.valid = true; c.setter = uint8_t(setter_); c.family = family; c.blend = blend_;
+    c.selector = uint16_t(selector_); c.key = get<uint16_t>(ram_, actor_ + MotionKey);
 }
 
 EnemyReceiveGuard::EnemyReceiveGuard(uint8_t* ram, uint32_t packet, bool file2) {
