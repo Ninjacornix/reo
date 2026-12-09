@@ -173,6 +173,8 @@ Brightness (50-150%) and gamma (0.50-2.00) use the same adjustment curve in the 
 
 Settings, private executable copies, memory cards and session logs live in the selected storage folder, which defaults to `data` beside the launcher. The Memory cards page provides shared profile selection for both editions, creation, folder selection, backup and deletion. Card locations remain visible. Cards hold PS2 save files, not save states or raw PCSX2 `.ps2` images. Save and load from the original game menus. Card changes are disabled during play, and the launcher locks the selected card against concurrent launcher sessions. Fresh packaged installations do not automatically copy older AppData profiles.
 
+**Bug captures:** press **F12**, or click both sticks (**L3 + R3**, which is **Z + X** with the default keyboard layout), while the game runs. The launcher beeps and saves a screenshot of the game window plus a copy of the current session logs to `data/captures/<date-time>/` in the storage folder. Attach that folder to a bug report. Holding the keys does not repeat the capture, so you can take one while moving.
+
 Press **Ctrl+Enter** in the game to toggle borderless fullscreen. **Alt+F4** closes the game; Esc does not close it. The fullscreen shortcut does not send the game's Start button.
 
 Keep the launcher open while playing. It minimizes if closed during a game, preserving the input connection. Only the selected input source controls player 1. Keyboard input is accepted while the launcher or its game is in the foreground. Device changes and bindings apply live; graphics settings apply next launch.
