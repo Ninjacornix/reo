@@ -35,6 +35,9 @@ public sealed partial class Settings {
     public string ResolvedFit => ScreenFit is "stretch" or "center" or "fill" ? ScreenFit : "fit";
     public bool LinearFilter { get; set; } = true;
     public bool AsyncVif { get; set; } = true;
+    // Issue #130: the player chose to run without a Vulkan driver, drawing with the
+    // processor at a small fraction of normal speed.
+    public bool SoftwareRendering { get; set; }
     // Legacy preference: true follows the probe, false preserves CPU decoding.
     public bool GpuMovies { get; set; } = true;
     // Set only by an explicit checkbox change. Null preserves the legacy default.

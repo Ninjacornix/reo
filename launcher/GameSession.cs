@@ -272,9 +272,14 @@ public sealed class GameSession {
         foreach (var pair in graphics.Environment)
             Set(pair.Key, pair.Value);
         // Issue #130: without a usable Vulkan device the GPU renderer cannot start.
-        // Ask for the CPU renderer and OpenGL presentation up front, so the window
-        // is set up for the path that will actually draw.
+        // The CPU renderer runs at roughly a sixth of normal speed even on a fast
+        // PC, so it is only used when the player chose it. Request it and OpenGL
+        // presentation up front, so the window is set up for the path that draws.
         var vulkan = VulkanProbe.Check();
+        if (!vulkan.Usable && !settings.SoftwareRendering)
+            throw new IOException("No Vulkan graphics driver was found (" + vulkan.Reason + "), so the game " +
+                                  "cannot run at playable speed. Install a Vulkan driver, or choose Try anyway " +
+                                  "on the Play page to run it very slowly.");
         CompatibilityMode = vulkan.Usable ? null : vulkan.Reason;
         if (CompatibilityMode != null) {
             Set("REO_GS_BACKEND", "software");

@@ -59,7 +59,7 @@ public partial class MainWindow {
             Status.Text = "Could not open " + target;
         }
     }
-    enum NextAction { None, Releases, Setup, ChooseIso, Build, Driver }
+    enum NextAction { None, Releases, Setup, ChooseIso, Build, Driver, TrySoftware }
     NextAction nextAction;
     string readinessStatus = "";
     readonly Dictionary<string, DiscCheck> readinessDiscChecks = new();
@@ -69,11 +69,16 @@ public partial class MainWindow {
         if (known?.Matches(iso, edition) != true) known = null;
         // Ready to play; on Windows without a Vulkan device the game uses software rendering (#130).
         var ready = vulkan ? ("", "", NextAction.None)
-                           : ("Compatibility mode",
-                              "No Vulkan graphics driver was found, so the game draws with the processor instead of " +
-                                  "the graphics card. It works, but it is slower and may not reach full speed. " +
-                                  "Install a Vulkan driver for full speed.",
-                              NextAction.Driver);
+                    : !settings.SoftwareRendering
+                        ? ("No Vulkan graphics driver",
+                           "The game needs a Vulkan graphics driver to run at playable speed, and none was found. " +
+                               "Install one from your graphics card maker. Without it, the processor can draw " +
+                               "the game, but only at a small fraction of normal speed.",
+                           NextAction.TrySoftware)
+                        : ("Very slow mode",
+                           "No Vulkan graphics driver was found, so the processor draws the game at a small " +
+                               "fraction of normal speed. Install a Vulkan driver to play normally.",
+                           NextAction.Driver);
         return
             !Playable(edition) ? ("", "", NextAction.None)
             : importCancellation != null
@@ -109,7 +114,7 @@ public partial class MainWindow {
     static string NextStepActionLabel(NextAction action, bool invalidDisc, bool gamePak = false) => action switch {
         NextAction.Releases => "Open downloads", NextAction.Setup => "Game files",
         NextAction.ChooseIso => gamePak ? (invalidDisc ? "Choose another PAK" : "Choose PAK") : (invalidDisc ? "Choose another ISO" : "Choose ISO"),
-        NextAction.Build => "Build game", _ => "Get driver"
+        NextAction.Build => "Build game", NextAction.TrySoftware => "Try anyway (very slow)", _ => "Get driver"
     };
     void RefreshNextStep(bool packaged, bool kit, bool built, bool vulkan, bool roomy) {
         if (discCheck != null) readinessDiscChecks[discCheck.Game] = discCheck;
@@ -166,6 +171,11 @@ public partial class MainWindow {
             break;
         case NextAction.Driver:
             OpenExternal(DriverPage(graphicsCards));
+            break;
+        case NextAction.TrySoftware:
+            settings.SoftwareRendering = true;
+            try { settings.Save(); } catch (IOException error) { Status.Text = error.Message; }
+            RefreshReadyCheck();
             break;
         }
     }

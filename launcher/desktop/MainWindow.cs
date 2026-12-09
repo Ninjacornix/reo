@@ -365,7 +365,7 @@ public partial class MainWindow : Window {
             Status.Text = "Game running · Keep the launcher open for input" +
                           (game.RandomizerSeedSummary is { } seed ? " · " + seed : "") +
                           (game.MovieStatus is { } movies ? " · " + movies : "") +
-                          (game.CompatibilityMode != null ? " · Compatibility mode (no Vulkan driver)" : "");
+                          (game.CompatibilityMode != null ? " · Very slow mode (no Vulkan driver)" : "");
         } catch (OperationCanceledException) {
             controller.SessionEnabled = false;
             Status.Text = "Import canceled.";
