@@ -11,7 +11,7 @@ public partial class MainWindow : Window {
     internal readonly string root;
     internal readonly Settings settings;
     readonly Controller controller = new();
-    readonly GameSession game = new();
+    internal readonly GameSession game = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     readonly string[] args;
     bool initialized, launching, previousRunning, backingUp, graphicsPreparing;
@@ -531,7 +531,7 @@ public partial class MainWindow : Window {
         }
     }
 
-    async Task PlayFromCommandLine(string? gameId) {
+    internal async Task PlayFromCommandLine(string? gameId) {
         if (gameId != null) {
             if (!Playable(gameId)) {
                 Status.Text = "--play: unknown game \"" + gameId + "\". Use file1 or file2.";
