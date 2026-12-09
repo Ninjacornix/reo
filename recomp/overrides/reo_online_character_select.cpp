@@ -65,6 +65,7 @@ void ps2SetThreadOverlayOverride(uint32_t base, uint32_t overlayId);   // ps2_ru
 void sub_001A95A0_0x1a95a0(uint8_t*, R5900Context*, PS2Runtime*);
 void sub_001984D0_0x1984d0(uint8_t*, R5900Context*, PS2Runtime*);
 void o1_00587D50_0x587d50(uint8_t*, R5900Context*, PS2Runtime*);
+void o1_00584D90_0x584d90(uint8_t*, R5900Context*, PS2Runtime*);
 void o3_005CCDB0_0x5ccdb0(uint8_t*, R5900Context*, PS2Runtime*);
 void o3_005CD420_0x5cd420(uint8_t*, R5900Context*, PS2Runtime*);
 void o3_005CDCE0_0x5cdce0(uint8_t*, R5900Context*, PS2Runtime*);
@@ -585,12 +586,14 @@ constexpr uint32_t MainNames = 0x235450, NpcNames = 0x235D20, NpcCount = 90;
 constexpr uint32_t PortraitRecord = 0x3284, PortraitBase = 0x58FC98, CarouselRecords = 0x2D74;
 constexpr uint32_t TextOrder = 0x1B5610, TextPalette = 0x1B5640, TextSize = 0x1B55D0, TextColor = 0x1B5650,
     TextCursor = 0x1B55F0, TextDraw = 0x1B56A0;
-constexpr uint32_t PanelText = Scratch + 0x100;   // guest strings for the panel (below 0x600400)
+// The stats panel's box and strings: in the selection overlay's own code bytes (inside
+// 587640-587D50, never read by the recompiled code), so that single player can use them too.
+constexpr uint32_t BoxRecord = 0x587800, BoxHandle = 0x587850, PanelText = 0x587860, PanelTextEnd = 0x587A00;
 
-// The highlighted entry's game name and base character (0-7), from the selection's state.
-bool highlightedCharacter(const uint8_t* rdram, std::string& name, uint32_t& base) {
-    const uint32_t ws = session.workspace;
-    const uint8_t slot = rdram[ParamAddress + ParamSlot], variant = rdram[ParamAddress + ParamVariant];
+// The highlighted entry's game name and base character (0-7), from the selection's state
+// (workspace ws, parameter block param).
+bool highlightedCharacter(const uint8_t* rdram, uint32_t ws, uint32_t param, std::string& name, uint32_t& base) {
+    const uint8_t slot = rdram[param + ParamSlot], variant = rdram[param + ParamVariant];
     uint32_t table = 0;
     if (slot < 8) {
         base = slot;
@@ -612,16 +615,19 @@ bool highlightedCharacter(const uint8_t* rdram, std::string& name, uint32_t& bas
     return base < 8;
 }
 
+// The selection update running now (584D90): online, or single player (its own blocks).
+uint32_t drawingWorkspace = 0, drawingParam = 0;
+
 // 584D90's draw (5857E0) hides the large portrait (record 18, texture base + character)
-// on the NPC slot; while the online selection runs, the NPC's base character's portrait
-// is shown instead, set just before the sprite batch that holds it is drawn (587D50).
+// on the NPC slot; while a selection runs, the NPC's base character's portrait is shown
+// instead, set just before the sprite batch that holds it is drawn (587D50).
 void selectionSprites(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
-    const uint32_t ws = session.workspace, records = GPR_U32(ctx, 5), count = GPR_U32(ctx, 6);
+    const uint32_t ws = drawingWorkspace, records = GPR_U32(ctx, 5), count = GPR_U32(ctx, 6);
     std::string name;
     uint32_t base = 0;
-    if (session.kind != Kind::None && session.running && rdram[ParamAddress + ParamSlot] == 8 &&
+    if (ws && inRam(drawingParam, 0x10) && rdram[drawingParam + ParamSlot] == 8 &&
         ((records == ws + CarouselRecords && count == 0x36) || (records == ws + PortraitRecord && count == 1)) &&
-        highlightedCharacter(rdram, name, base)) {
+        highlightedCharacter(rdram, ws, drawingParam, name, base)) {
         const uint32_t portrait = ws + PortraitRecord;
         const uint32_t texture = rdram[PortraitBase] + base;
         std::memcpy(rdram + portrait + 0x30, &texture, 4);
@@ -630,13 +636,12 @@ void selectionSprites(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     o1_00587D50_0x587d50(rdram, ctx, runtime);
 }
 
-void drawStats(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
-    const uint32_t ws = session.workspace;
+void drawStats(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t ws, uint32_t param) {
     const uint8_t sub = rdram[ws + WsSub];
     if (rdram[ws + WsState] != StateCharacter || sub == 0 || sub > 5 || get32(rdram, ws + 0x24) == 1) return;
     std::string name;
     uint32_t base = 0;
-    if (!highlightedCharacter(rdram, name, base)) return;
+    if (!highlightedCharacter(rdram, ws, param, name, base)) return;
     static constexpr Stats Unknown = {"", "?", "?", "?", "?", "?", "?"};
     const Stats* stats = &Unknown;
     for (const Stats& s : CharacterStats)
@@ -644,7 +649,6 @@ void drawStats(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     // Dark translucent box behind the text (a solid sprite: 587D50 with a null texture,
     // mode 0 = alpha blend), so the text needs no outline: the font's per-frame glyph
     // budget (0x200, shared with the whole screen) ran out with five passes per string.
-    constexpr uint32_t BoxRecord = Scratch + 0x400, BoxHandle = Scratch + 0x480;
     std::memset(rdram + BoxRecord, 0, 0x48);
     std::memset(rdram + BoxHandle, 0, 4);
     set16(rdram, BoxRecord + 0, 1);
@@ -665,6 +669,7 @@ void drawStats(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     for (int i = 0; i < 6; ++i)
         for (int j = 0; j < 2; ++j) {
             const size_t length = std::strlen(lines[i][j]) + 1;
+            if (at + length > PanelTextEnd) return;
             std::memcpy(rdram + at, lines[i][j], length);
             addresses[i][j] = at;
             at += uint32_t((length + 3) & ~size_t(3));
@@ -719,13 +724,16 @@ void update(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     const bool firstUpdate = verbose() && !session.audited;
     if (firstUpdate) auditRecords(rdram, ws, "before the first update");
     selectionCall = "a selection update (584D90)";
+    drawingWorkspace = session.running ? ws : 0;
+    drawingParam = ParamAddress;
     callGuest(rdram, ctx, runtime, CharacterSelect, {ParamAddress, ws}, SelectOverlay);
+    drawingWorkspace = drawingParam = 0;
     selectionCall = nullptr;
     if (firstUpdate) {
         auditRecords(rdram, ws, "after the first update");
         session.audited = true;
     }
-    drawStats(rdram, ctx, runtime);
+    drawStats(rdram, ctx, runtime, ws, ParamAddress);
 
     const uint8_t state = rdram[ws + WsState];
     if (state != StateDone && state != StateBack) return;
@@ -832,6 +840,19 @@ void frontEnd(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     *ctx = after;
 }
 
+// Single player: the selection's update 584D90(param, workspace) gets the NPC's portrait
+// and the stats panel too. An online selection does both around its own call.
+void singlePlayerSelect(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
+    if (session.kind != Kind::None) { o1_00584D90_0x584d90(rdram, ctx, runtime); return; }
+    const uint32_t param = GPR_U32(ctx, 4), ws = GPR_U32(ctx, 5);
+    const bool valid = inRam(ws, WorkspaceBytes) && inRam(param, 0x10);
+    drawingWorkspace = valid ? ws : 0;
+    drawingParam = param;
+    o1_00584D90_0x584d90(rdram, ctx, runtime);
+    drawingWorkspace = drawingParam = 0;
+    if (valid) drawStats(rdram, ctx, runtime, ws, param);
+}
+
 // Overlay loader 1A95A0(dat index): keep the single-player overlay's image, and mark
 // the network overlay's room panel (piece 11 ends the chain) when it is loaded.
 void loadOverlay(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
@@ -862,9 +883,11 @@ void install(PS2Runtime& runtime) {
     }
     static_assert(NetworkCodeEnd > Scratch + 0x80 && SelectWorkspace >= ImageEnd && CopiedEnd <= Scratch,
                   "image, workspace and scratch inside the network code bytes, apart");
+    static_assert(BoxRecord >= 0x587640 && PanelTextEnd <= 0x587D50, "panel scratch inside 587640's code bytes");
     runtime.registerFunction(0x1A95A0u, loadOverlay);
     runtime.registerFunction(0x1984D0u, textureState);
     runtime.registerOverlayFunction(OverlayBase, OverlayMagic, 4u, SelectOverlay, 0x587D50u, selectionSprites);
+    runtime.registerOverlayFunction(OverlayBase, OverlayMagic, 4u, SelectOverlay, 0x584D90u, singlePlayerSelect);
     auto room =[&runtime](uint32_t address, PS2Runtime::RecompiledFunction fn) {
         runtime.registerOverlayFunction(OverlayBase, OverlayMagic, 4u, NetworkOverlay, address, fn);
     };
