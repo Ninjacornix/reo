@@ -239,6 +239,7 @@ public partial class MainWindow : Window {
         if (currentPage == "Controller" || captureTarget.Length != 0 || slowUiTick == 0)
             UpdateInputUi();
         bool running = game.Running;
+        PollCaptureHotkey(running);
         if (currentPage == "Graphics") RefreshGraphicsPreviewActivity();
         if (running != previousRunning)
             RefreshBackgroundVideos();
