@@ -22,7 +22,7 @@ bool valid(const Motion& m) {
     return m.slot < 4 && std::all_of(m.xyz.begin(),m.xyz.end(),[](float v){ return std::isfinite(v) && std::abs(v) < 1e7f; });
 }
 bool valid(const EnemySample& e) {
-    return std::all_of(e.xyz.begin(),e.xyz.end(),[](float v){ return std::isfinite(v) && std::abs(v) < 1e7f; }) &&
+    return !(e.family&EnemyHiddenBit) && std::all_of(e.xyz.begin(),e.xyz.end(),[](float v){ return std::isfinite(v) && std::abs(v) < 1e7f; }) &&
         std::isfinite(e.frame) && std::abs(e.frame) < 1e6f;
 }
 bool valid(const EnemyFrame& f) {
@@ -257,7 +257,7 @@ std::vector<uint8_t> encodeEnemies(const EnemyFrame& f) {
     for (size_t i=0;i<f.count;++i) {
         const auto& e=f.enemies[i];
         const size_t p=EnemyFrameHeader+i*EnemyWireBytes;
-        b[p]=e.id; b[p+1]=e.family;
+        b[p]=e.id; b[p+1]=uint8_t(e.family|(e.hidden?EnemyHiddenBit:0));
         for (size_t k=0;k<4;++k) b[p+2+k]=e.state[k];
         put16(b,p+6,e.timerC); put16(b,p+8,e.timerE); put16(b,p+10,e.motion);
         putFloat(b,p+12,e.frame);
@@ -274,7 +274,7 @@ bool decodeEnemies(const uint8_t* b,size_t n,EnemyFrame& f) {
     for (size_t i=0;i<f.count;++i) {
         auto& e=f.enemies[i];
         const uint8_t* p=b+EnemyFrameHeader+i*EnemyWireBytes;
-        e.id=p[0]; e.family=p[1];
+        e.id=p[0]; e.family=uint8_t(p[1]&~EnemyHiddenBit); e.hidden=(p[1]&EnemyHiddenBit)!=0;
         for (size_t k=0;k<4;++k) e.state[k]=p[2+k];
         e.timerC=be16(p+6); e.timerE=be16(p+8); e.motion=be16(p+10);
         e.frame=beFloat(p+12);
@@ -605,7 +605,9 @@ std::string Channel::metrics(uint64_t now) const {
            <<",\"enemy_takeover_updates\":"<<state_.enemyStats_.takeoverUpdates
            <<",\"enemy_stale_links\":"<<state_.enemyStats_.staleLinks
            <<",\"enemy_jumps\":"<<state_.enemyStats_.jumps
-           <<",\"enemy_local_reverts\":"<<state_.enemyStats_.localReverts;
+           <<",\"enemy_local_reverts\":"<<state_.enemyStats_.localReverts
+           <<",\"enemy_revealed\":"<<state_.enemyStats_.revealed
+           <<",\"enemy_concealed\":"<<state_.enemyStats_.concealed;
     }
     out<<"}\n";
     return out.str();

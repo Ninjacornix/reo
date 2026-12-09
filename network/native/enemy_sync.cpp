@@ -370,6 +370,7 @@ void capture(const uint8_t* ram, uint32_t actor, EnemySample& e) {
     for (size_t k = 0; k < 3; ++k) e.xyz[k] = get<float>(ram, actor + Position + uint32_t(k * 4));
     for (size_t k = 0; k < 3; ++k) e.angles[k] = get<uint16_t>(ram, actor + Angles + uint32_t(k * 2));
     e.health = get<int16_t>(ram, actor + Health);
+    e.hidden = ram[actor + Rendered] == 0;
 }
 void writePose(uint8_t* ram, uint32_t actor, const std::array<float, 3>& xyz, const EnemySample& t) {
     for (size_t k = 0; k < 3; ++k) put<float>(ram, actor + Position + uint32_t(k * 4), xyz[k]);
@@ -451,6 +452,30 @@ void reportFollow(const uint8_t* ram, uint32_t actor, unsigned slot, const char*
     std::fprintf(stderr, "[ENEMY-SYNC] t_us=%llu follow slot=%u id=%u reason=%s gap=%.0f state=%u.%u.%u.%u\n",
                  (unsigned long long)now, slot, ram[actor + Spawn], reason, gap, ram[actor + StateBytes],
                  ram[actor + StateBytes + 1], ram[actor + StateBytes + 2], ram[actor + StateBytes + 3]);
+}
+// Visibility (+1) is per machine and no original record carries it. A hidden
+// spawn that a record moves past its stage (straight into an attack, a fall or a
+// rise) skips the phase that shows it, and stays invisible on that machine for
+// as long as it lives in the room, walking and attacking. The 2026-12-08 test
+// had both sides: on the non-owner, zombie 25 of room 18 left 5.34 for 2.10 and
+// attacked for 23 s unseen; the user also saw a zombie that the other player
+// never did. Outside the spawn stages a live enemy is now drawn here exactly
+// when the owner draws it. Dead enemies keep the original flow (corpses hide on
+// their own timing, and death stays with the reliable records).
+void mirrorVisibility(uint8_t* ram, uint32_t actor, unsigned slot, const EnemySample& t, uint64_t now) {
+    if (t.health <= 0 || get<int16_t>(ram, actor + Health) <= 0) return;
+    const bool shown = ram[actor + Rendered] != 0;
+    if (shown == !t.hidden) return;
+    ram[actor + Rendered] = t.hidden ? 0 : 1;
+    ++(t.hidden ? guest.stats.concealed : guest.stats.revealed);
+    static unsigned lines = 0;
+    if (!verboseLogs() || lines >= 300) return;
+    ++lines;
+    const uint8_t* s = ram + actor + StateBytes;
+    std::fprintf(stderr, "[ENEMY-SYNC] t_us=%llu %s slot=%u id=%u family=%u state=%u.%u.%u owner-state=%u.%u.%u "
+                 "health=%d\n", (unsigned long long)now, t.hidden ? "conceal" : "reveal", slot, ram[actor + Spawn],
+                 ram[actor + Family], s[0], s[1], s[2], t.state[0], t.state[1], t.state[2],
+                 int(get<int16_t>(ram, actor + Health)));
 }
 // Visible enemies that moved farther than JumpUnits since the previous update
 // start, with whoever placed them on that update (guest.role, not yet replaced).
@@ -566,7 +591,8 @@ void capture(const uint8_t* ram, const Layout& g, uint16_t room, uint8_t authori
     frame.room = room; frame.authority = authority;
     for (unsigned slot = 0; slot < g.enemyCount && frame.count < MaxEnemies; ++slot) {
         const auto actor = actorAt(g, slot);
-        if (!replicated(ram, actor, room)) continue;
+        // The family byte's top bit carries visibility on the wire (EnemyHiddenBit).
+        if (!replicated(ram, actor, room) || (ram[actor + Family] & EnemyHiddenBit)) continue;
         auto& e = frame.enemies[frame.count];
         capture(ram, actor, e);
         bool duplicate = false;
@@ -773,11 +799,16 @@ void enemyUpdateBegin(uint8_t* ram, R5900Context* context, PS2Runtime* guestRunt
                 s[0] = t->state[0]; s[1] = t->state[1]; s[2] = 0; s[3] = 0;
                 p = {}; guest.role[slot] = RoleSpawn; continue;
             }
+            // Past activation: alignActivation showed it; the owner may not draw
+            // it in its current action (this update still enters that action).
+            mirrorVisibility(ram, actor, slot, *t, now);
         } else {
             guest.spawnLag[slot] = 0;
+            if (!localSpawn && !ownerSpawn) mirrorVisibility(ram, actor, slot, *t, now);
             if (localSpawn || ownerSpawn || ram[actor + Rendered] == 0) {
-                // Spawning on either machine in the same stage, or hidden here:
-                // leave it to the original flow; follow again (with a blend) after.
+                // Spawning on either machine in the same stage, or hidden on both
+                // machines (or dead and hidden here): leave it to the original
+                // flow; follow again (with a blend) after.
                 p = {};
                 ++((localSpawn || ownerSpawn) ? guest.stats.skipSpawn : guest.stats.skipHidden);
                 ++((localSpawn || ownerSpawn) ? census.spawn : census.hidden);

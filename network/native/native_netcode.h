@@ -32,8 +32,13 @@ struct EnemySample {
     std::array<float, 3> xyz{};      // actor +38
     std::array<uint16_t, 3> angles{};// actor +90/+92/+94
     int16_t health = 0;              // actor +544
+    // Actor +1 == 0 on the owner (not drawn). Carried in bit 7 of the family
+    // byte (families are below 80), so the 36-byte entry the server checks is
+    // unchanged and a visible enemy encodes exactly as before.
+    bool hidden = false;
 };
 constexpr size_t EnemyWireBytes = 36, EnemyFrameHeader = 4;
+constexpr uint8_t EnemyHiddenBit = 0x80;
 constexpr size_t MaxEnemies = (MaxPacket - WireHeader - EnemyFrameHeader) / EnemyWireBytes; // 32
 struct EnemyFrame {
     uint16_t room = 0;
@@ -63,7 +68,8 @@ struct EnemyStats {
     uint64_t gapResumes = 0;
     // Why followed-room enemies were not puppets on an update (per enemy):
     // eligible but absent from the owner's frame, in a spawn stage (primary 5)
-    // on either machine, hidden here, paired with a player, or dead (pose only);
+    // on either machine, hidden on both machines (or dead and hidden here),
+    // paired with a player, or dead (pose only);
     // and local spawn stages caught up to the owner's (C2B mirror).
     uint64_t skipNotFound = 0, skipSpawn = 0, skipHidden = 0, skipPaired = 0, deadPose = 0;
     uint64_t spawnCatchUps = 0;
@@ -77,6 +83,10 @@ struct EnemyStats {
     // Puppet updates whose local handler left the owner's action and were
     // restored (state and animation) in the same update.
     uint64_t localReverts = 0;
+    // Live puppets shown because the owner's copy is drawn (a hidden spawn left
+    // through a record instead of its own reveal phase), and live puppets hidden
+    // because the owner's copy is not.
+    uint64_t revealed = 0, concealed = 0;
 };
 std::vector<uint8_t> encodeEnemies(const EnemyFrame& frame);
 bool decodeEnemies(const uint8_t* body, size_t length, EnemyFrame& frame);
