@@ -28,6 +28,7 @@ def player_package(tag, source):
     dist = {'version': '1.0.20', 'releaseTag': tag, 'prerelease': True, 'revision': source}
     files = {name: b'fixture' for name in ('Outbreak.Launcher.exe', 'XINPUT1_4.dll', 'reo-movie-check.exe',
                                          'THIRD-PARTY-NOTICES.txt', 'network-server/server-manifest.json')}
+    files['recomplauncher.json'] = (Path(__file__).resolve().parents[2] / 'recomplauncher.json').read_bytes()
     for game, archive_name, kit_key, input_key in (
             ('file1', 'build-inputs.zip', 'kitSha256', 'inputsSha256'),
             ('file2', 'build-inputs-file2.zip', 'file2KitSha256', 'file2InputsSha256')):
