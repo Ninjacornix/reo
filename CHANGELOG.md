@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.0.21-rc2 prerelease
+
+- Add `--play file1` and `--play file2` for Steam and desktop shortcuts (#132).
+- Save a screenshot and a copy of the session logs from the launcher with **F12** (#128).
+- Include `recomplauncher.json` in the Windows ZIP and let RecompLauncher manage updates when it starts Outbreak (#131).
+- Require a usable Vulkan driver for normal play. The Play page offers **Try anyway (very slow)** to opt into software rendering when Vulkan is unavailable (#130).
+- Correct File #2 **Desperate Times** overlay callbacks and shared callback entries (#122).
+- Match PS2 VU0 overflow behavior to prevent a File #1 **Decisions, Decisions** collision failure (#127).
+- Retry generated units after clang signal crashes, with a serial `-O1` fallback (#112).
+- Refresh both game build kits. Existing installations rebuild after updating.
+
 ## v1.0.21-rc1 prerelease - 2026-11-18
 
 - Add a modern camera for both games (Controls > Modern camera): an over-the-shoulder third-person view and a first-person view (L3 or Z switches), mouse look and right-stick look, camera-relative movement, aiming from where the camera looks with a crosshair, a camera shoulder setting (right or left) and smooth 60 fps camera motion. The camera stays inside rooms (walls, floor and ceiling). The original fixed cameras remain the default.
