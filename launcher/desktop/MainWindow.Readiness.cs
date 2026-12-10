@@ -9,8 +9,9 @@ public partial class MainWindow {
     const long SetupSpace = 10L * 1024 * 1024 * 1024;
     // The game's Vulkan loader: Windows' system driver, MoltenVK on macOS, the Vulkan loader on Linux.
     bool VulkanInstalled() {
-        if (OperatingSystem.IsWindows())
-            return File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+        if (OperatingSystem.IsWindows()) // a real device check once the background probe finishes
+            return VulkanProbe.Cached?.Usable ??
+                   File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
                                             "vulkan-1.dll"));
         if (OperatingSystem.IsMacOS())
             return (PlatformPaths.NativeRecord(root)?.GetValueOrDefault("driver") is { } driver && File.Exists(driver)) ||
@@ -58,7 +59,7 @@ public partial class MainWindow {
             Status.Text = "Could not open " + target;
         }
     }
-    enum NextAction { None, Releases, Setup, ChooseIso, Build, Driver }
+    enum NextAction { None, Releases, Setup, ChooseIso, Build, Driver, TrySoftware }
     NextAction nextAction;
     string readinessStatus = "";
     readonly Dictionary<string, DiscCheck> readinessDiscChecks = new();
@@ -66,6 +67,18 @@ public partial class MainWindow {
         string iso = settings.GetGameSource(edition);
         var known = discCheck?.Matches(iso, edition) == true ? discCheck : readinessDiscChecks.GetValueOrDefault(edition);
         if (known?.Matches(iso, edition) != true) known = null;
+        // Ready to play; on Windows without a Vulkan device the game uses software rendering (#130).
+        var ready = vulkan ? ("", "", NextAction.None)
+                    : !settings.SoftwareRendering
+                        ? ("No Vulkan graphics driver",
+                           "The game needs a Vulkan graphics driver to run at playable speed, and none was found. " +
+                               "Install one from your graphics card maker. Without it, the processor can draw " +
+                               "the game, but only at a small fraction of normal speed.",
+                           NextAction.TrySoftware)
+                        : ("Very slow mode",
+                           "No Vulkan graphics driver was found, so the processor draws the game at a small " +
+                               "fraction of normal speed. Install a Vulkan driver to play normally.",
+                           NextAction.Driver);
         return
             !Playable(edition) ? ("", "", NextAction.None)
             : importCancellation != null
@@ -79,14 +92,14 @@ public partial class MainWindow {
                       NextAction.Setup)
             : !built && LocalBuildKit && LocalGameBuild.DataFolderProblem(Settings.Home) is { } tooDeep
                 ? ("Choose a shorter folder", tooDeep, NextAction.Setup)
-            : !vulkan ? ("Update your graphics driver",
+            : !vulkan && !OperatingSystem.IsWindows() ? ("Update your graphics driver",
                          "The game needs a Vulkan graphics driver. Install the latest driver from your graphics card maker.",
                          NextAction.Driver)
             : !File.Exists(iso)
                 ? ("Choose your game source",
                    settings.UsesGamePak(edition) ? "Select a complete game PAK exported by this launcher." : "Select your own game ISO. " + DiscValidation.RequiredFor(edition),
                    NextAction.ChooseIso)
-            : DiscImport.Ready(settings, edition) && built ? ("", "", NextAction.None)
+            : DiscImport.Ready(settings, edition) && built ? ready
             : known == null
                 ? ("Checking your game source...", "This takes a few seconds.", NextAction.None)
             : !known.Ok ? ("This game source can't be used", known.Message, NextAction.ChooseIso)
@@ -96,12 +109,12 @@ public partial class MainWindow {
                        "(about 173 MB) and can take a while." +
                        (roomy ? "" : " Free up disk space first: about 10 GB is needed."),
                    NextAction.Build)
-                : ("", "", NextAction.None);
+                : ready;
     }
     static string NextStepActionLabel(NextAction action, bool invalidDisc, bool gamePak = false) => action switch {
         NextAction.Releases => "Open downloads", NextAction.Setup => "Game files",
         NextAction.ChooseIso => gamePak ? (invalidDisc ? "Choose another PAK" : "Choose PAK") : (invalidDisc ? "Choose another ISO" : "Choose ISO"),
-        NextAction.Build => "Build game", _ => "Get driver"
+        NextAction.Build => "Build game", NextAction.TrySoftware => "Try anyway (very slow)", _ => "Get driver"
     };
     void RefreshNextStep(bool packaged, bool kit, bool built, bool vulkan, bool roomy) {
         if (discCheck != null) readinessDiscChecks[discCheck.Game] = discCheck;
@@ -158,6 +171,11 @@ public partial class MainWindow {
             break;
         case NextAction.Driver:
             OpenExternal(DriverPage(graphicsCards));
+            break;
+        case NextAction.TrySoftware:
+            settings.SoftwareRendering = true;
+            try { settings.Save(); } catch (IOException error) { Status.Text = error.Message; }
+            RefreshReadyCheck();
             break;
         }
     }
