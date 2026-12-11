@@ -9,6 +9,7 @@
     <Compile Include="../Cheats.cs" Link="Shared/Cheats.cs" />
     <Compile Include="../GameScenePreviewRenderer.cs" Link="Shared/GameScenePreviewRenderer.cs" />
     <Compile Include="../GlobalItemCatalogue.cs" Link="Shared/GlobalItemCatalogue.cs" />
+    <Compile Include="../RandomizerArchive.cs" Link="Shared/RandomizerArchive.cs" />
     <Compile Include="../DeveloperOptions.cs" Link="Shared/DeveloperOptions.cs" />
     <Compile Include="../LogTail.cs" Link="Shared/LogTail.cs" />
     <Compile Include="../VulkanProbe.cs" Link="Shared/VulkanProbe.cs" />

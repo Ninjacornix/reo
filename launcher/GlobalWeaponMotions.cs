@@ -1,6 +1,5 @@
 using System.IO;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace Outbreak.Launcher;
@@ -121,51 +120,28 @@ internal static class GlobalWeaponMotions {
     internal static void Prepare(string discRoot, string logs, string game = "file1") {
         _ = DiscImport.ExpectedElf(game);
         using var archive = File.OpenRead(Path.Combine(discRoot, "NETBIO00.DAT"));
-        byte[] Read(long offset, int count) {
-            if (offset < 0 || count < 0 || offset > archive.Length - count)
-                throw new IOException("Invalid player motion archive range.");
-            var bytes = new byte[count]; archive.Position = offset; archive.ReadExactly(bytes); return bytes;
-        }
-        Dictionary<string, (long Offset, int Size)> Directory(long origin) {
-            var header = Read(origin, 8);
-            if (!header.AsSpan(0, 4).SequenceEqual("AFS\0"u8)) throw new IOException("Invalid player motion archive.");
-            int count = checked((int)U(header, 4));
-            if (count is < 1 or > 65536) throw new IOException("Invalid player motion archive count.");
-            var table = Read(origin + 8, checked(count * 8 + 8));
-            uint names = U(table, count * 8), namesSize = U(table, count * 8 + 4);
-            if (namesSize < count * 48) throw new IOException("Player motion archive names are missing.");
-            var result = new Dictionary<string, (long, int)>(StringComparer.Ordinal);
-            for (int i = 0; i < count; ++i) {
-                string name = Encoding.ASCII.GetString(Read(origin + names + i * 48L, 32)).TrimEnd('\0', ' ');
-                uint offset = U(table, i * 8), size = U(table, i * 8 + 4);
-                if (size > int.MaxValue || origin + offset > archive.Length - size)
-                    throw new IOException("Invalid player motion archive member.");
-                // Legacy enemy members can share names; player-motion members
-                // used here must be unique, since they are resolved by name.
-                if (!result.TryAdd(name, (origin + offset, (int)size)) &&
-                    (name == "romdata_usa.afs" || name.StartsWith("pc_", StringComparison.Ordinal)))
-                    throw new IOException("Ambiguous player motion archive member.");
-            }
-            return result;
-        }
-        var outer = Directory(0);
-        var rom = Directory(outer["romdata_usa.afs"].Offset);
-        byte[] Member(string name) {
-            var item = rom[name];
-            if (item.Size > Maximum) throw new IOException("Player motion member is too large.");
-            return Read(item.Offset, item.Size);
-        }
+        const string archiveName = "NETBIO00.DAT", romName = "romdata_usa.afs";
+        var outer = RandomizerArchive.Directory(archive, new(archiveName, 0, archive.Length),
+            name => name == romName, StringComparer.Ordinal);
+        var targets = game == "file2" ? Enumerable.Range(200, 121) : Enumerable.Range(1, 82).Concat(new[] { 777 });
+        var targetNames = targets.Concat(new[] { 994, 995, 996, 997, 998, 999 }).Select(id => $"pc_{id:000}.bin").ToArray();
+        var firstSources = new[] { "pc_000.bin", "pc_001.bin", "pc_002.bin", "pc_028.bin", "pc_035.bin", "pc_041.bin" };
+        var wanted = targetNames.Concat(game == "file1" ? firstSources : Array.Empty<string>()).ToHashSet(StringComparer.Ordinal);
+        static bool File2Source(string name) => name.Length > 7 && name.StartsWith("pc_", StringComparison.Ordinal) &&
+            name.EndsWith(".bin", StringComparison.Ordinal) &&
+            int.TryParse(name.AsSpan(3, name.Length - 7), out int id) && id is >= 200 and <= 320;
+        var rom = RandomizerArchive.Directory(archive, RandomizerArchive.Required(outer, archiveName, romName),
+            name => wanted.Contains(name) || (game == "file2" && File2Source(name)), StringComparer.Ordinal);
+        byte[] Member(string name) => RandomizerArchive.Read(archive,
+            RandomizerArchive.Required(rom, romName, name), Maximum);
         var sourceNames = game == "file2"
-            ? rom.Keys.Where(n => n.StartsWith("pc_", StringComparison.Ordinal) && n.EndsWith(".bin", StringComparison.Ordinal) &&
-                                  int.TryParse(n.AsSpan(3, n.Length - 7), out int id) && id is >= 200 and <= 320).Order(StringComparer.Ordinal).ToArray()
-            : new[] { "pc_000.bin", "pc_001.bin", "pc_002.bin", "pc_028.bin", "pc_035.bin", "pc_041.bin" };
+            ? rom.Keys.Where(File2Source).Order(StringComparer.Ordinal).ToArray()
+            : firstSources;
         if (sourceNames.Length == 0) throw new IOException("Player weapon motion sources are missing.");
         var sources = sourceNames
                           .Select(Member).ToArray();
         string folder = Path.Combine(logs, "global-motions"); System.IO.Directory.CreateDirectory(folder);
-        var targets = game == "file2" ? Enumerable.Range(200, 121) : Enumerable.Range(1, 82).Concat(new[] { 777 });
-        foreach (int id in targets.Concat(new[] { 994, 995, 996, 997, 998, 999 })) {
-            string name = $"pc_{id:000}.bin";
+        foreach (string name in targetNames) {
             if (!rom.ContainsKey(name)) continue;
             File.WriteAllBytes(Path.Combine(folder, name.ToUpperInvariant()), Merge(Member(name), sources));
         }
