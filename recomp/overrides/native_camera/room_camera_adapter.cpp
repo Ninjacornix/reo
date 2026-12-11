@@ -117,6 +117,11 @@ constexpr std::uint32_t stride = 0x198, record_count = 32;
 constexpr std::uint32_t records_at = header_at + header_fixed, header_bytes = header_fixed + record_count * stride;
 constexpr unsigned op_viewport = 24, op_view = 22;
 constexpr std::uint32_t actor_yaw = 0x92;  // signed halfword (save_actor_position_and_yaw, o2 0x667370 / F2 0x68C770)
+constexpr std::uint32_t actor_model = 0x34;
+constexpr std::uint32_t world_joint_table = 0x820, head_joint = 21;
+constexpr std::uint32_t head_joint_pointer = world_joint_table + head_joint * sizeof(std::uint32_t);
+constexpr std::uint32_t joint_translation = 0x30;
+constexpr float standing_head_height = 162.f;
 // Free aim request from the camera: elevation units and the steady-clock ms it was set.
 std::atomic<int> free_aim_units{0};
 std::atomic<std::int64_t> free_aim_ms{0};
@@ -147,7 +152,7 @@ struct ThirdPerson {
     bool enabled{}, log{}, mouse{true}, first_person{};
     float mouse_sens{0.06f}, zoom_step{20.f};
     // First person: eye height above the actor's feet and how far ahead of the face.
-    float eye_height{162.f}, eye_ahead{28.f};  // first person: just in front of the face
+    float eye_height{standing_head_height}, eye_ahead{28.f};  // first person: just in front of the face
     // Aim height from camera pitch: above +down degrees aims low, below -up aims high.
     float aim_up{-12.f}, aim_down{16.f};
     // Moving while aiming (the original game stands still): units per second,
@@ -160,8 +165,8 @@ struct ThirdPerson {
     float gun_height{140.f};
     float crosshair{1.f};  // 0 hides the crosshair
     float r3{1.f};         // R3: 1 switches shoulder, 0 recentres behind the character
-    float face{1.f};       // 1: the character always faces the crosshair (modern TPS); 0: only while aiming
-    float turn_rate{25.f}; // degrees per frame the character turns toward the crosshair
+    float face{1.f};       // 1: align forward movement with the camera; 0: leave movement facing to the game
+    float turn_rate{25.f}; // maximum forward-movement turn in degrees per frame
     float yield_delay{20.f}; // frames a scripted camera selection must last before the game's camera shows
     float smoothing{0.5f}, pitch_min{-50.f}, pitch_max{60.f};
     // Highest and lowest eye above the character's feet. The room collision has walls
@@ -580,6 +585,41 @@ public:
         return any;
     }
 
+    t::Vector pose_head(const Guest& g, std::uint32_t actor, t::Vector position) const {
+        // Both games use this model slot and world joint in their model-height update.
+        const auto model = g.get<std::uint32_t>(actor + actor_model) & 0x1fffffffu;
+        if (model >= 0x100000u && model <= 0x02000000u - head_joint_pointer - sizeof(std::uint32_t)) {
+            const auto joint = g.get<std::uint32_t>(model + head_joint_pointer) & 0x1fffffffu;
+            if (joint >= 0x100000u && joint <= 0x02000000u - joint_translation - sizeof(t::Vector)) {
+                const auto head = g.get<t::Vector>(joint + joint_translation);
+                const float y = head.y - position.y;
+                if (y >= -25.f && y <= 260.f &&
+                    std::hypot(head.x - position.x, head.z - position.z) <= 230.f)
+                    return head;
+            }
+        }
+        // The model table can be empty during room changes or before the first pose.
+        return {position.x, position.y + standing_head_height, position.z};
+    }
+
+    // Test both directions because the room query can reject back-facing surfaces.
+    // Project the contact onto the tested segment so each ray can shorten the same arm.
+    float camera_ray(R5900Context* ctx, const Guest& g, t::Vector start, t::Vector end) {
+        const t::Vector arm{end.x - start.x, end.y - start.y, end.z - start.z};
+        const float length_sq = arm.x * arm.x + arm.y * arm.y + arm.z * arm.z;
+        if (length_sq < 1.f) return 1.f;
+        const auto fraction = [&](t::Vector hit) {
+            const float length_along = ((hit.x - start.x) * arm.x + (hit.y - start.y) * arm.y +
+                                        (hit.z - start.z) * arm.z) / length_sq;
+            return std::isfinite(length_along) && length_along >= -0.01f && length_along <= 1.f
+                ? std::max(0.f, length_along) : 1.f;
+        };
+        t::Vector hit{};
+        const float front = segment(ctx, g, start, end, hit) ? fraction(hit) : 1.f;
+        const float back = segment(ctx, g, end, start, hit) ? fraction(hit) : 1.f;
+        return std::min(front, back);
+    }
+
     void third_person_override(const Guest& g, R5900Context* ctx) {
         auto& tp = third_person;
         if (!tp.enabled && !tp.log) return;
@@ -589,7 +629,8 @@ public:
         const auto base = actors_at + actor_stride * actor;
         const auto position = g.get<t::Vector>(base + actor_position);
         const auto actor_angle = float(g.get<std::int16_t>(base + actor_yaw)) * yaw_turn;
-        if (tp.log && (tps_samples++ % 15) == 0)
+        const bool log_sample = tp.log && (tps_samples++ % 15) == 0;
+        if (log_sample && !tp.enabled)
             std::fprintf(stderr, "[NATIVE-ROOM-CAMERA-TPS] actor=%u pos=%.1f,%.1f,%.1f actor_yaw=%.1f cam_yaw=%.1f cam_pitch=%.1f active=%d eye=%.1f,%.1f,%.1f aim=%.1f,%.1f,%.1f\n",
                          unsigned(actor), position.x, position.y, position.z, actor_angle / degrees, tps.yaw / degrees,
                          tps.pitch / degrees, int(tps.active), parameters.pose.eye.x, parameters.pose.eye.y,
@@ -657,18 +698,27 @@ public:
         const t::Vector right{-std::cos(tps.yaw), 0.f, std::sin(tps.yaw)};  // screen right
         const auto add = [](t::Vector a, t::Vector b, float k) { return t::Vector{a.x + b.x * k, a.y + b.y * k, a.z + b.z * k}; };
 
-        // Rig. Only the follow position is smoothed; yaw/pitch apply immediately,
-        // so looking has no lag. The eye is pulled in front of room walls.
+        // Follow the animated pose, including when a crouch or fall leaves the
+        // actor origin at floor level. Blend toward the upper body as it lowers.
+        const auto head = pose_head(g, base, position);
+        const float pose_drop = std::clamp(position.y + standing_head_height - head.y, 0.f, 145.f);
+        const float horizontal_follow = std::clamp(pose_drop / 100.f, 0.f, 0.65f);
+        const t::Vector pose_center{position.x + (head.x - position.x) * horizontal_follow,
+                                    position.y, position.z + (head.z - position.z) * horizontal_follow};
+        const float bottom = position.y + tp.floor;
+        const float top = std::max(bottom, position.y + tp.ceiling);
+        const float lift = tps.first_person ? tp.eye_height : aiming ? tp.aim_pivot : tp.pivot;
+        const float target_y = std::clamp(position.y + lift - pose_drop, bottom, top);
+        const t::Vector anchor{position.x, target_y, position.z};
         t::Vector eye{};
         if (tps.first_person) {
-            eye = {position.x + flat.x * tp.eye_ahead, position.y + tp.eye_height, position.z + flat.z * tp.eye_ahead};
+            eye = {head.x + flat.x * tp.eye_ahead, target_y, head.z + flat.z * tp.eye_ahead};
             tps.smoothed = false;
             ++tps.first_person_frames;
         } else {
             const float distance = std::max(60.f, (aiming ? tp.aim_distance : tp.distance) + (aiming ? 0.f : tps.zoom));
             const float side = (aiming ? tp.aim_side : tp.side) * tps.shoulder_blend;
-            const float lift = aiming ? tp.aim_pivot : tp.pivot;
-            const t::Vector target{position.x, position.y + lift, position.z};
+            const t::Vector target{pose_center.x, target_y, pose_center.z};
             if (!tps.smoothed) { tps.pivot = target; tps.smoothed = true; }
             else {
                 const float k = std::clamp(tp.smoothing, 0.f, 1.f);
@@ -679,39 +729,34 @@ public:
             eye = add(shoulder, forward, -distance);
             // Between the floor and the ceiling: slide in toward the pivot along the same
             // line of sight.
-            const float top = position.y + tp.ceiling, bottom = position.y + tp.floor;
-            const float limit = eye.y > top ? top : eye.y < bottom ? bottom : eye.y;
+            const float limit = std::clamp(eye.y, bottom, top);
             if (limit != eye.y && std::fabs(eye.y - tps.pivot.y) > 1.f) {
                 const float k = std::clamp((limit - tps.pivot.y) / (eye.y - tps.pivot.y), 0.f, 1.f);
-                eye = {tps.pivot.x + (eye.x - tps.pivot.x) * k, tps.pivot.y + (eye.y - tps.pivot.y) * k,
-                       tps.pivot.z + (eye.z - tps.pivot.z) * k};
+                eye.x = tps.pivot.x + (eye.x - tps.pivot.x) * k;
+                eye.z = tps.pivot.z + (eye.z - tps.pivot.z) * k;
                 ++tps.ceiling_frames;
             }
-            t::Vector hit{};
-            try {
-                if (segment(ctx, g, tps.pivot, eye, hit)) {
-                    const t::Vector back{tps.pivot.x - hit.x, tps.pivot.y - hit.y, tps.pivot.z - hit.z};
-                    const float length = std::sqrt(back.x * back.x + back.y * back.y + back.z * back.z);
-                    const float pull = length > 1.f ? std::min(20.f, length * 0.5f) / length : 0.f;
-                    eye = add(hit, back, pull);
-                    ++tps.collisions;
-                }
-            } catch (...) {}
+            eye.y = limit;
+        }
+        // Sweep from the current actor position, since the smoothed pivot can
+        // lag on the far side of a corner. Include the width of the near plane.
+        const t::Vector arm{eye.x - anchor.x, eye.y - anchor.y, eye.z - anchor.z};
+        constexpr float camera_clearance = 12.f;
+        const float length = std::hypot(arm.x, arm.y, arm.z);
+        const float padding = camera_clearance / std::max(length, 1.f);
+        const auto probe = add(eye, arm, padding);
+        float reach = 0.f;
+        try {
+            reach = std::min({camera_ray(ctx, g, anchor, probe),
+                              camera_ray(ctx, g, anchor, add(probe, right, camera_clearance)),
+                              camera_ray(ctx, g, anchor, add(probe, right, -camera_clearance))});
+        } catch (...) {}  // Keep the eye on the actor's side if the room query is unavailable.
+        const bool camera_blocked = reach < 1.f;
+        if (camera_blocked) {
+            eye = add(anchor, arm, std::max(0.f, reach * (1.f + padding) - padding));
+            ++tps.collisions;
         }
 
-        // Crosshair point: the screen-centre ray into the room (walls), or far ahead.
-        t::Vector point = add(eye, forward, 3000.f);
-        try {
-            t::Vector hit{};
-            if (segment(ctx, g, eye, point, hit)) point = hit;
-        } catch (...) {}
-
-        // Facing: the crosshair point measured from the gun, so shots land where the
-        // crosshair is despite the shoulder offset.
-        const t::Vector gun{position.x, position.y + tp.gun_height, position.z};
-        const float aim_dx = point.x - gun.x, aim_dy = point.y - gun.y, aim_dz = point.z - gun.z;
-        const float horizontal = std::sqrt(aim_dx * aim_dx + aim_dz * aim_dz);
-        const float face = horizontal > 1.f ? std::atan2(aim_dx, aim_dz) : tps.yaw;
         const float sx = axis(pad.left_x), sy = -axis(pad.left_y);  // sy > 0: forward
         // Move relative to the camera with a knee-height wall test (body radius).
         const auto camera_move = [&](float side, float ahead) {
@@ -731,7 +776,17 @@ public:
             } else ++tps.strafe_blocked;
         };
         if (aiming) {
-            // The actor and the gun turn to the crosshair point.
+            // Measure the crosshair point from the gun so shots land under the
+            // crosshair even when the camera is offset from the shoulder.
+            t::Vector point = add(eye, forward, 3000.f);
+            try {
+                t::Vector hit{};
+                if (segment(ctx, g, eye, point, hit)) point = hit;
+            } catch (...) {}
+            const t::Vector gun{pose_center.x, position.y + tp.gun_height - pose_drop, pose_center.z};
+            const float aim_dx = point.x - gun.x, aim_dy = point.y - gun.y, aim_dz = point.z - gun.z;
+            const float horizontal = std::hypot(aim_dx, aim_dz);
+            const float face = horizontal > 1.f ? std::atan2(aim_dx, aim_dz) : tps.yaw;
             const float elevation = std::atan2(aim_dy, std::max(horizontal, 1.f));
             const auto face_units = std::int16_t(std::lround(face / yaw_turn));
             const int elevation_units = std::clamp(int(std::lround(elevation / yaw_turn)), -0x2000, 0x2000);
@@ -744,34 +799,31 @@ public:
             ++tps.aim_frames;
             camera_move(sx, sy);
         } else if (tp.face != 0.f) {
-            // Modern TPS: the character turns toward where the camera points (rate
-            // limited). Forward input walks/runs with the game's own animation straight
-            // ahead (the game's analog control steers toward the camera heading).
             free_aim_ms.store(0);
             const float magnitude = std::min(1.f, std::sqrt(sx * sx + sy * sy));
             const bool ahead = sy > 0.f && std::fabs(sx) <= sy * 0.6f;
-            if (magnitude > 0.f && !ahead) {
-                // Sideways/backward input: the game has no strafe or backpedal animation,
-                // so its own camera-relative analog control turns the character toward the
-                // stick direction and walks/runs with the normal animation.
-                reo_pad_tap::set_aim_left(-1);
-                ++tps.free_move_frames;
-            } else {
-            float turn = face - actor_angle;
-            while (turn > 3.14159265f) turn -= 6.28318531f;
-            while (turn < -3.14159265f) turn += 6.28318531f;
-            const float limit = std::max(1.f, tp.turn_rate) * degrees;
-            const float facing = actor_angle + std::clamp(turn, -limit, limit);
-            g.put<std::int16_t>(base + actor_yaw, std::int16_t(std::lround(facing / yaw_turn)));
             if (ahead) {
+                // Use the camera heading for movement. The shoulder-offset crosshair
+                // can hit a close wall at a very different yaw from that heading.
+                const float turn = std::remainder(tps.yaw - actor_angle, 6.28318530718f);
+                const float limit = std::max(1.f, tp.turn_rate) * degrees;
+                const float facing = actor_angle + std::clamp(turn, -limit, limit);
+                g.put<std::int16_t>(base + actor_yaw, std::int16_t(std::lround(facing / yaw_turn)));
                 reo_pad_tap::set_aim_left(std::uint8_t(std::lround(128.f - 127.f * magnitude)));
                 ++tps.forward_frames;
+                ++tps.face_frames;
             } else {
+                // Keep the last movement heading when the stick returns to center.
                 reo_pad_tap::set_aim_left(-1);
-            }
-            ++tps.face_frames;
+                if (magnitude > 0.f) ++tps.free_move_frames;
             }
         } else { reo_pad_tap::set_aim_left(-1); free_aim_ms.store(0); }
+
+        if (log_sample)
+            std::fprintf(stderr, "[NATIVE-ROOM-CAMERA-TPS] actor=%u pos=%.1f,%.1f,%.1f actor_yaw=%.1f cam_yaw=%.1f cam_pitch=%.1f active=1 eye=%.1f,%.1f,%.1f stick=%.2f,%.2f head=%.1f,%.1f,%.1f target_y=%.1f reach=%.3f first=%d\n",
+                         unsigned(actor), position.x, position.y, position.z, actor_angle / degrees, tps.yaw / degrees,
+                         tps.pitch / degrees, eye.x, eye.y, eye.z, sx, sy, head.x, head.y, head.z,
+                         target_y, reach, int(tps.first_person));
 
         parameters.pose.eye = eye;
         parameters.pose.aim = add(eye, forward, 400.f);
@@ -780,7 +832,10 @@ public:
         // Presentation warp (performance.h): every update publishes the camera; the
         // presenter reprojects the repeated scanout (depth mode for any view, rotation
         // mode only for first person, which turns in place).
-        {
+        if (camera_blocked) {
+            // Reprojection can otherwise extrapolate an unclipped eye through the wall.
+            reo::performance::warp::clear();
+        } else {
             const float view[3] = {forward.x, forward.y, forward.z};
             const float at[3] = {eye.x, eye.y, eye.z};
             reo::performance::warp::publish(at, view, parameters.lens, tps.first_person);
