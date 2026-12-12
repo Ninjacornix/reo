@@ -9,6 +9,9 @@
 - Correct File #2 **Desperate Times** overlay callbacks and shared callback entries (#122).
 - Match PS2 VU0 overflow behavior to prevent a File #1 **Decisions, Decisions** collision failure (#127).
 - Retry generated units after clang signal crashes, with a serial `-O1` fallback (#112).
+- Keep the player’s heading on stick release, follow crouched and prone poses, and pull the modern camera in near walls (#141).
+- Validate only the archive members the global item Randomizer uses (#126).
+- Keep DualSense available when Windows replaces an overlapping HID handle (#133).
 - Refresh both game build kits. Existing installations rebuild after updating.
 
 ## v1.0.21-rc1 prerelease - 2026-11-18
