@@ -6,6 +6,7 @@ namespace Outbreak.Launcher;
 internal static class File2ModsTests {
     internal static void Run(Action<bool, string> check) {
         File2ItemModelTests.Run(check);
+        CheckRandomizerArchive(check);
         string first = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "examples", "mods", "randomizer.json"));
         string second = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "examples", "mods", "randomizer-file2.json"));
         var mod = Mods.Parse(second);
@@ -62,5 +63,39 @@ internal static class File2ModsTests {
             settings.ActiveMods.Clear();
             check(Mods.Selected(settings, folder).Count == 0, "Disabling File #2 randomizers clears their launch selection");
         } finally { Directory.Delete(temp, true); }
+    }
+
+    static void CheckRandomizerArchive(Action<bool, string> check) {
+        using var archive = new MemoryStream(new byte[512]);
+        using var writer = new BinaryWriter(archive);
+        // A nested archive holds its item but an unrelated slot points past the disc file.
+        const int roomOffset = 32, roomSize = 192, names = 64;
+        archive.Position = roomOffset;
+        writer.Write("AFS\0"u8);
+        writer.Write(2u);
+        writer.Write(40u); writer.Write(1u);
+        writer.Write(560u); writer.Write(4u);
+        writer.Write((uint)names); writer.Write(2u * 48);
+        archive.Position = roomOffset + 40;
+        writer.Write((byte)0x42);
+        archive.Position = roomOffset + names;
+        writer.Write("item015.dat"u8);
+        archive.Position = roomOffset + names + 48;
+        writer.Write("unrelated.bin"u8);
+        var room = new RandomizerArchive.Member("r015.afs", roomOffset, roomSize);
+        var assets = RandomizerArchive.Directory(archive, room, name => name == "item015.dat", StringComparer.Ordinal);
+        var item = RandomizerArchive.Required(assets, room.Name, "item015.dat");
+        check(RandomizerArchive.Read(archive, item, 1024).SequenceEqual(new byte[] { 0x42 }),
+              "File #2 global item loading ignores unused entries outside the nested archive");
+        // Even a range inside the disc file is invalid if it leaves its nested archive.
+        archive.Position = roomOffset + 16;
+        writer.Write(240u);
+        try {
+            RandomizerArchive.Directory(archive, room, _ => true, StringComparer.Ordinal);
+            check(false, "Requested File #2 randomizer entries must fit the nested archive");
+        } catch (IOException error) {
+            check(error.Message.Contains("unrelated.bin") && error.Message.Contains(room.Name),
+                  "A requested invalid randomizer entry identifies the member and nested archive");
+        }
     }
 }
