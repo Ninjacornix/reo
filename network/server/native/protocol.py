@@ -29,7 +29,8 @@ ENEMY_HEADER = struct.Struct('!HBB')  # game room, authority slot, enemy count
 ENEMY_ENTRY = struct.Struct('!BB4sHHHf3f3Hh')  # id, family, state, timers, motion, frame, xyz, angles, health
 MAX_ENEMIES = 32
 # Per-peer native packet budget: 30 Hz motion + 30 Hz enemy frames + HELLO/world.
-TOKEN_RATE, TOKEN_BURST = 90.0, 120.0
+TOKEN_RATE, TOKEN_BURST = 30.0, 40.0
+ENEMY_RATE, ENEMY_BURST = 90.0, 120.0
 MAX_PACKET = 1200
 LEASE_SECONDS = 5.0
 
@@ -47,7 +48,7 @@ class Peer:
     acknowledged: int = 0
     sequence: int | None = None
     slot: int | None = None
-    tokens: float = 120.0
+    tokens: float = ENEMY_BURST
     token_time: float = 0.0
     world_request_at: float = -1e9
 
@@ -204,7 +205,9 @@ class NativeRooms:
         if (peer is None or state is None or state.mode != ENHANCED or
                 now - peer.seen > LEASE_SECONDS or room_id != session.room_id or epoch != state.epoch):
             return self._reject()
-        peer.tokens = min(TOKEN_BURST, peer.tokens + max(0, now - peer.token_time) * TOKEN_RATE)
+        rate, burst = ((ENEMY_RATE, ENEMY_BURST) if state.features & CAP_ENEMY
+                       else (TOKEN_RATE, TOKEN_BURST))
+        peer.tokens = min(burst, peer.tokens + max(0, now - peer.token_time) * rate)
         peer.token_time = now
         if peer.tokens < 1:
             return self._reject()

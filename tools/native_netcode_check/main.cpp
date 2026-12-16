@@ -86,7 +86,31 @@ try {
     Motion local{0,10,0,{0,0,0}}; s.local(&local,3200000);
     auto motion=c.poll(3200000);
     check(motion.size()==1 && motion[0][5]==3,"motion uses independent latest-wins lane");
-    check(c.poll(3250001).size()==1,"motion sends at 20 Hz");
+    check(c.poll(3233333).empty(),"no retransmission without a new capture");
+    s.local(&local,3233333);
+    check(c.poll(3233333).size()==1,"fresh motion sends at 30 Hz");
+    check(c.poll(3250001).empty(),"each capture sends only once");
+    {
+        State receiver;
+        receiver.status({1,1,1,EnemyStream,Mode::Enhanced,{1,2,3},100});
+        EnemyFrame frame{};
+        frame.room=10; frame.count=1;
+        check(receiver.enemyReceive(2,10,100,110,frame),"first owner frame");
+        frame.room=11;
+        check(receiver.enemyReceive(2,12,120,130,frame),"owner changed rooms");
+        frame.room=10;
+        check(!receiver.enemyReceive(2,11,110,140,frame),"late frame from previous room rejected");
+        frame.count=0;
+        check(receiver.enemyReceive(2,13,130,150,frame),"release previous room");
+        check(receiver.enemyLowestClaim(11,150)==0,"previous release keeps current room");
+        check(receiver.enemyReceive(3,20,200,210,frame),"release before first frame");
+        frame.count=1;
+        check(!receiver.enemyReceive(3,19,190,220,frame),"late frame cannot revive released claim");
+        check(receiver.enemyReceive(3,21,210,230,frame),"new claim after release");
+        frame.count=0;
+        check(receiver.enemyReceive(3,22,220,240,frame) && receiver.enemyLowestClaim(10,240)<0,
+              "matching release clears claim");
+    }
     check(c.poll(3350000).empty(),"stalled guest does not resend frozen actor forever");
     Motion remote{1,10,100,{0,0,0}};
     check(s.receive(43,10,1000000,4000000,remote),"authorized motion accepted across different clock origins");
