@@ -1,0 +1,35 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1763,6 +1763,19 @@ static void ps2DrawDebugPanel(PS2Runtime &rt, int x0, int width, uint32_t presen
+     }
+ }
+ 
++// The calling host thread may resolve one slot as another overlay of that slot, without
++// touching guest memory: other threads (interrupt, alarm and RPC workers) still see the
++// overlay the guest loaded. File #1 runs the single-player character select (overlay 2)
++// while the network overlay (4) stays loaded. base 0 clears the override.
++static thread_local uint32_t t_overlayOverrideBase = 0;
++static thread_local uint32_t t_overlayOverrideId = 0;
++
++void ps2SetThreadOverlayOverride(uint32_t base, uint32_t overlayId)
++{
++    t_overlayOverrideBase = base;
++    t_overlayOverrideId = overlayId;
++}
++
+ const PS2Runtime::RecompiledFunction *PS2Runtime::findOverlayFunction(uint32_t address) const
+ {
+     if (m_overlaySlots.empty())
+@@ -1778,7 +1791,10 @@ const PS2Runtime::RecompiledFunction *PS2Runtime::findOverlayFunction(uint32_t a
+         std::memcpy(&magic, rdram + (s.base & PS2_RAM_MASK), 4);
+         if (magic != s.magic)
+             continue;
+-        std::memcpy(&id, rdram + ((s.base + s.idOffset) & PS2_RAM_MASK), 4);
++        if (t_overlayOverrideBase != 0 && s.base == t_overlayOverrideBase)
++            id = t_overlayOverrideId;
++        else
++            std::memcpy(&id, rdram + ((s.base + s.idOffset) & PS2_RAM_MASK), 4);
+         auto it = s.functions.find((static_cast<uint64_t>(id) << 32) | address);
+         if (it != s.functions.end())
+             return &it->second;

@@ -143,6 +143,15 @@ struct SnapIopTransport::Impl {
     std::ofstream trace;
     bool nativeEnabled = false;
     uint16_t nativeSocket = 0xffff, nativePort = 0;
+    // Local network-impairment tests only (tools/netcode_lab/udp_impairment.py):
+    // OUTBREAK_TEST_UDP_RELAY=GAME:PROXY sends this client's game-service UDP
+    // (port GAME on the selected server) to 127.0.0.1:PROXY instead, and
+    // presents replies from there as coming from the server's GAME port, so the
+    // original SDK's peer check still passes. Bootstrap stays direct, as the
+    // proxy requires. The server must run on this PC; the whole connection then
+    // uses loopback. Not a REO_ variable on purpose: the launcher strips those,
+    // so only a launcher started from a prepared shell passes it to its game.
+    uint16_t relayFrom = 0, relayTo = 0;  // network byte order
     // The process-global hardware bridge can outlive function-local statics.
     // Retain the state through Channel::reset during transport destruction.
     std::shared_ptr<reo_network::native::State> nativeState=reo_network::native::sharedRuntime();
@@ -169,6 +178,20 @@ struct SnapIopTransport::Impl {
         // A server explicitly bound to another 127/8 address must keep that address.
         if (target && env("REO_COOP_LOCAL_SERVER") == "1" && (ntohl(target) >> 24) != 127)
             socketTarget = htonl(INADDR_LOOPBACK);
+        if (target) {
+            const auto relay = env("OUTBREAK_TEST_UDP_RELAY");
+            unsigned from = 0, to = 0;
+            char tail = 0;
+            if (!relay.empty() && std::sscanf(relay.c_str(), "%u:%u%c", &from, &to, &tail) == 2 &&
+                from && from < 65536 && to && to < 65536 && from != to) {
+                relayFrom = htons(uint16_t(from));
+                relayTo = htons(uint16_t(to));
+                socketTarget = htonl(INADDR_LOOPBACK);
+                std::fprintf(stderr, "[NET-RELAY] test relay: server UDP %u -> 127.0.0.1:%u\n", from, to);
+            } else if (!relay.empty()) {
+                std::fprintf(stderr, "[NET-RELAY] ignored OUTBREAK_TEST_UDP_RELAY (use GAME:PROXY, e.g. 9091:19091)\n");
+            }
+        }
         if (target) {
             const SocketHandle probe = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
             if (probe != InvalidSocket) {
@@ -568,6 +591,8 @@ struct SnapIopTransport::Impl {
                 if (peer.sin_addr.s_addr != target)
                     break;
                 peer.sin_addr.s_addr = socketTarget;
+                if (relayTo && peer.sin_port == relayFrom)
+                    peer.sin_port = relayTo;
                 const int sent =
                     sendto(entry->native, reinterpret_cast<const char*>(request.data() + 0x28),
                            int(length), 0, reinterpret_cast<const sockaddr*>(&peer), sizeof(peer));
@@ -630,7 +655,9 @@ struct SnapIopTransport::Impl {
                         if (received >= 4 && !std::memcmp(packet.data(), "REO2", 4)) continue;
                         put16(reply, cursor, socketId);
                         put16(reply, cursor + 2, uint16_t(received));
-                        put16(reply, cursor + 4, peer.sin_port);
+                        put16(reply, cursor + 4,
+                              relayTo && peer.sin_addr.s_addr == socketTarget && peer.sin_port == relayTo
+                                  ? relayFrom : peer.sin_port);
                         put16(reply, cursor + 6, uint16_t((4 - (received & 3)) & 3));
                         // Preserve the advertised identity expected by the original
                         // SDK after bootstrap handoff; traces retain the actual peer.

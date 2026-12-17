@@ -11,7 +11,7 @@ from opensnap.protocol.models import Endpoint
 from reo_native.protocol import (
     CAPABILITIES, ENHANCED, HEADER, HELLO, HELLO_BODY, LEGACY, MOTION, MOTION_BODY,
     NativeRooms, STATUS_BODY, packet,
-    WORLD_DIGEST, WORLD_REQUEST, CAP_BATCH, CAP_MOTION,
+    WORLD_DIGEST, WORLD_REQUEST, CAP_BATCH, CAP_MOTION, CAP_ENEMY, ENEMY_STATE, ENEMY_HEADER, ENEMY_ENTRY,
 )
 from tests import test_outbreak_plugin as file1
 from tests import test_outbreak2_plugin as file2
@@ -109,12 +109,33 @@ class Checks:
         self.assertNotIn(self.guest[1], self.native.peers)
 
     def test_sequence_wrap_and_rate_limit(self):
-        self.hello(self.host); self.hello(self.guest); self.start()
+        self.hello(self.host)
+        self.hello(self.guest, capabilities=CAPABILITIES & ~CAP_ENEMY)
+        self.start()
         self.assertEqual(len(self.motion(self.host, sequence=0xffffffff)), 1)
         self.assertEqual(len(self.motion(self.host, sequence=0)), 1)
         self.assertEqual(self.motion(self.host, sequence=0xffffffff), [])
         sent = sum(bool(self.motion(self.host, sequence=i)) for i in range(1, 100))
-        self.assertLessEqual(sent, 38)
+        self.assertEqual(sent, 37)  # two valid packets and one stale packet consumed tokens
+        self.now += .5
+        self.assertEqual(sum(bool(self.motion(self.host, i)) for i in range(100, 116)), 15)
+
+    def test_enemy_budget_and_relay(self):
+        self.hello(self.host)
+        self.hello(self.guest)
+        self.start()
+        self.assertEqual(len(self.motion(self.host)), 1)
+        endpoint, sid = self.host
+        body = ENEMY_HEADER.pack(10, 0, 1) + bytes(ENEMY_ENTRY.size)
+
+        def enemy(sequence):
+            data = packet(ENEMY_STATE, sid, self.room, self.epoch, sequence, 1000000, body)
+            return self.native.handle(data, endpoint)
+
+        self.assertEqual([target for target, _ in enemy(2)], [self.guest[0]])
+        self.assertEqual(sum(bool(enemy(i)) for i in range(3, 122)), 118)
+        self.now += .5
+        self.assertEqual(sum(bool(enemy(i)) for i in range(122, 168)), 45)
 
     def test_world_digest_and_requests_follow_authenticated_actor_authority(self):
         self.hello(self.host); self.hello(self.guest); self.start()

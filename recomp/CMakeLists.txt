@@ -618,6 +618,11 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
         list(APPEND _reo_handwritten_sources overrides/ground_query_diagnostic.cpp)
         # Unregistered File #1 entry points (resume PCs, stutter fixes).
         list(APPEND _reo_handwritten_sources overrides/reo_missing_entries.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_room_load.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_boot_skip.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_memcard.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_network.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_online_character_select.cpp)
         if(WIN32 AND REO_BUILD_GPU_GS)
             set(_reo_movie_game_sources
                 "${_reo_adapter_source}/movie_runtime/native_movie_game.cpp"
@@ -654,6 +659,11 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
             overrides/gpu_palette_parent/observer_install.cpp)
     elseif(GAME_DEFINE STREQUAL "REO_GAME_FILE2")
         list(APPEND _reo_handwritten_sources overrides/reo_file2_network.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_room_load.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_boot_skip.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_memcard.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_fast_network.cpp)
+        list(APPEND _reo_handwritten_sources overrides/reo_online_character_select_file2.cpp)
         # Native movie route: shared handwritten sources (addresses from
         # movie_addresses/file2) plus File #1's copied functions translated by
         # tools/file2_port/port_movie.py copies into the generated tree.
@@ -726,6 +736,7 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
     target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/native_netcode.cpp")
     target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/world_sync.cpp")
+    target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/enemy_sync.cpp")
     if(REO_BUILD_NATIVE_SJUNI_ADAPTER AND GAME_DEFINE STREQUAL "REO_GAME_FILE1")
         target_sources(${TARGET_NAME} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/../game/native/sjuni/sjuni.cpp"

@@ -42,6 +42,7 @@ RAYLIB_FILES = {
 NEW_UNITS = (
     ('native_network_state', 'network/native/native_netcode.cpp'),
     ('native_network_world', 'network/native/world_sync.cpp'),
+    ('native_network_enemy', 'network/native/enemy_sync.cpp'),
     ('native_serial_worker', 'game/native/tasks/serial_worker.cpp'),
     ('native_cd_owner', 'recomp/overrides/native_cd_owner/runtime_adapter.cpp'),
 )
