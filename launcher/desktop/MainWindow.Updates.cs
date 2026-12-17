@@ -5,8 +5,18 @@ public partial class MainWindow {
     LauncherRelease? availableUpdate;
     CancellationTokenSource? updateCancellation;
     bool updating, updateRestarting, checkingUpdate;
+    // RecompLauncher installs and updates its games itself and sets
+    // RECOMPLAUNCHER=1; a self-update would fight it, so stay out of the way.
+    static bool UpdatesManagedByRecompLauncher =>
+        Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1";
+    bool UpdatesManagedElsewhere() {
+        if (!UpdatesManagedByRecompLauncher) return false;
+        UpdateButton.IsEnabled = false;
+        UpdateState.Text = "Updates are managed by RecompLauncher.";
+        return true;
+    }
     async void CheckForUpdates(object? sender, RoutedEventArgs e) {
-        if (updating)
+        if (updating || UpdatesManagedElsewhere())
             return;
         if (availableUpdate == null) {
             await CheckUpdates(false);
@@ -74,7 +84,7 @@ public partial class MainWindow {
         }
     }
     async Task CheckUpdates(bool quiet) {
-        if (updating || checkingUpdate)
+        if (updating || checkingUpdate || UpdatesManagedElsewhere())
             return;
         checkingUpdate = true;
         UpdateButton.IsEnabled = false;

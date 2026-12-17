@@ -314,16 +314,6 @@
                       </ComboBox>
                       <compat:Rc1TextBlock Text="Vertical sync" FontSize="14" Margin="0,0,10,0" VerticalAlignment="Center" />
                     </DockPanel>
-                    <DockPanel MinHeight="48">
-                      <ComboBox x:Name="FpsCap" SelectionChanged="SettingChanged" DockPanel.Dock="Right" AutomationProperties.Name="FPS cap" Classes="GraphicsChoice" ToolTip.Tip="30 is the original game. 60 runs the game at up to 60 updates per second at normal speed. 120, 150 and Unlimited add camera-smoothed frames between updates (modern camera). Vertical sync On also limits frames to your monitor. Online games keep 30 updates per second. Applies on the next launch.">
-                        <ComboBoxItem Content="30 FPS (original)" />
-                        <ComboBoxItem Content="60 FPS" />
-                        <ComboBoxItem Content="120 FPS" />
-                        <ComboBoxItem Content="150 FPS" />
-                        <ComboBoxItem Content="Unlimited" />
-                      </ComboBox>
-                      <compat:Rc1TextBlock Text="FPS cap" FontSize="14" Margin="0,0,10,0" VerticalAlignment="Center" />
-                    </DockPanel>
                     <Border Height="1" Background="{StaticResource Line}" Margin="0,16,0,16" />
                     <compat:Rc1TextBlock Text="RENDERING" Foreground="{StaticResource Muted}" FontSize="14" Margin="0,0,0,8" />
                     <DockPanel MinHeight="48">

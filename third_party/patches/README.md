@@ -1,5 +1,14 @@
 # Dependency patches
 
+Patch `0134` makes VU0 macro-mode float results saturate like the PS2 (issue #127).
+VMUL/VADD/VSUB/VMADD (and their ACC, broadcast, Q and I forms through the shared
+`PS2_V*` macros), OPMUL, vector VDIV, and the Q results of VSQRT/VRSQRT/VDIV turn
+any non-finite lane into sign|0x7F7FFFFF instead of inf/NaN. File #1's collision
+walk 0x579730 is given a far point x = 2^127; with inf its direction became
+(0,0,0) and the walk overran its 256-word stack buffer across guest RAM. The
+complete 135-patch series reapplies at the recorded pin. A regenerated and
+rebuilt game is required.
+
 Patch `0130` adds an explicit versioned muted RNA metadata refresh for the
 native-source adapter. It retains exact runtime sound-control admission and
 actual unsorted RNA traversal, validates every row before requesting voice

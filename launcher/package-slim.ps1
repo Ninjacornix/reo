@@ -135,7 +135,8 @@ foreach ($entry in $serverInfo.files) {
     Copy-Item -LiteralPath $inputFile -Destination $destination
 }
 Copy-Item -LiteralPath $serverManifest -Destination $serverOutput
-foreach ($document in @('REQUIREMENTS.md','README.md','LICENSE','NOTICE.md')) {
+# recomplauncher.json must sit beside the launcher at the top of the release zip.
+foreach ($document in @('REQUIREMENTS.md','README.md','LICENSE','NOTICE.md','recomplauncher.json')) {
     Copy-Item -LiteralPath (Join-Path $repo $document) -Destination $Output -Force
 }
 foreach ($document in @('REQUIREMENTS.md','README.md')) {

@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Outbreak.Launcher;
 public sealed partial class Controller {
-    sealed record PhysicalPad(Pad Pad, string Transport, PadModel Model);
+    sealed record PhysicalPad(Pad Pad, string Transport, PadModel Model, nint ReportHandle = 0);
     readonly Dictionary<nint, string> deviceNames = new();
     readonly Dictionary<string, PhysicalPad> dualSense = new(StringComparer.OrdinalIgnoreCase);
     readonly Func<RawInputPads.Snapshot?> discoverPads;
@@ -40,11 +40,11 @@ public sealed partial class Controller {
             var available = AvailableDevices;
             var found = config.InputDeviceId.Length == 0
                             ? available[0]
-                            : available.FirstOrDefault(d => d.Id == config.InputDeviceId);
+                            : available.FirstOrDefault(d => StringComparer.OrdinalIgnoreCase.Equals(d.Id, config.InputDeviceId));
             if (found != null)
                 return lastSelected = found;
             return new(config.InputDeviceId,
-                       lastSelected.Id == config.InputDeviceId
+                       StringComparer.OrdinalIgnoreCase.Equals(lastSelected.Id, config.InputDeviceId)
                            ? lastSelected.Name + " — disconnected"
                            : "Saved device — disconnected",
                        config.InputDeviceId.StartsWith("xbox:") ? "xbox" : "playstation", false);

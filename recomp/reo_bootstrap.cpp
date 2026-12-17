@@ -49,78 +49,7 @@
 #if defined(REO_BUILD_NATIVE_ROOM_CAMERA) && REO_BUILD_NATIVE_ROOM_CAMERA
 #include "overrides/native_camera/room_camera_adapter.hpp"
 #include "overrides/native_gameplay/analog_control_adapter.hpp"
-#if defined(REO_BUILD_NATIVE_ROOM_CAMERA) && REO_BUILD_NATIVE_ROOM_CAMERA && !defined(REO_GAME_FILE2)
-// recomp/overrides/native_gameplay/input_adapter.cpp (declared here, no header).
-namespace reo::native::input_adapter { bool install_before_run(PS2Runtime&, bool native) noexcept; }
 #endif
-#endif
-#include <chrono>
-#include <cstdio>
-#include <cstring>
-namespace reo_game_rate {
-// REO_GAME_RATE=60: see the install in main. Per edition: frame-step byte (log2 vblanks per
-// update), requested/live flip interval, total vblank counter, per-update service and the two
-// frame waits (DMA done, vsync loop). File #2 sets step and interval together in 13ADE0.
-#if defined(REO_GAME_FILE2)
-constexpr uint32_t step_at = 0x30094c, interval_at = 0x358958, live_interval_at = 0x358954, vblanks_at = 0x34d0c8;
-constexpr uint32_t service_at = 0x1edcb0, dma_wait_at = 0x1ddd10, frame_end_at = 0x1efa50;
-constexpr const char* serial = "SLUS-20984";
-#else
-constexpr uint32_t step_at = 0x3243cc, interval_at = 0x29fa08, live_interval_at = 0x29fa04, vblanks_at = 0x294170;
-constexpr uint32_t service_at = 0x19f6c0, dma_wait_at = 0x18d650, frame_end_at = 0x1a90b0;
-constexpr const char* serial = "SLUS-20765";
-#endif
-inline PS2Runtime::RecompiledFunction previous = nullptr, dma_wait = nullptr, frame_end = nullptr;
-// Diagnostics: where an update's host time goes (work, 18D650 DMA-done wait, 1A90B0 vsync wait).
-inline std::chrono::steady_clock::time_point last_start{};
-inline double work_ms = 0, dma_ms = 0, end_ms = 0;
-inline uint32_t updates = 0, last_vblanks = 0, update_vblank = 0, fast_steps = 0, slow_steps = 0;
-inline double ms_since(std::chrono::steady_clock::time_point t) {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
-}
-inline void timed_dma_wait(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
-    const auto t = std::chrono::steady_clock::now();
-    dma_wait(ram, ctx, runtime);
-    dma_ms += ms_since(t);
-}
-inline void timed_frame_end(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
-    const auto t = std::chrono::steady_clock::now();
-    frame_end(ram, ctx, runtime);
-    end_ms += ms_since(t);
-}
-inline void service(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
-    const auto now = std::chrono::steady_clock::now();
-    if (last_start.time_since_epoch().count()) work_ms += std::chrono::duration<double, std::milli>(now - last_start).count();
-    last_start = now;
-    if (++updates % 300 == 0) {
-        uint32_t vblanks;
-        std::memcpy(&vblanks, ram + vblanks_at, 4);
-        std::fprintf(stderr,
-            "[GAME-RATE-STATS] updates=300 vblanks=%u avg_update_ms=%.2f avg_dma_wait_ms=%.2f avg_vsync_wait_ms=%.2f\n",
-            vblanks - last_vblanks, work_ms / 300, dma_ms / 300, end_ms / 300);
-        last_vblanks = vblanks; work_ms = dma_ms = end_ms = 0;
-        std::fprintf(stderr, "[GAME-RATE-STATS] steps: one-vblank=%u two-or-more=%u\n", fast_steps, slow_steps);
-        fast_steps = slow_steps = 0;
-    }
-    // Adaptive step: the update that starts now counts the vblanks the previous one took.
-    // One vblank -> step 0 (60 Hz); two or more -> step 1 (the original 30 Hz step), so game
-    // time stays real time when rendering cannot keep up.
-    uint32_t vblank_now;
-    std::memcpy(&vblank_now, ram + vblanks_at, 4);
-    const uint32_t elapsed = vblank_now - update_vblank;
-    update_vblank = vblank_now;
-    const bool fast = elapsed <= 1;
-    (fast ? fast_steps : slow_steps)++;
-    ram[step_at] = fast ? 0 : 1;
-    // Flip interval: the vblank handler 19F600 flips when (vblanks since flip) > interval and
-    // the frame is ready; game init 1BAEC0 requests interval 1 via 1A0CF0 (0x29FA08, copied to
-    // 0x29FA04 at each flip). Interval 0 flips every vblank.
-    const uint32_t zero = 0;
-    std::memcpy(ram + interval_at, &zero, 4);
-    std::memcpy(ram + live_interval_at, &zero, 4);
-    previous(ram, ctx, runtime);
-}
-}
 #if defined(_WIN32) && defined(REO_GAME_FILE1) && defined(REO_BUILD_NATIVE_HOST_MOVIE) && REO_BUILD_NATIVE_HOST_MOVIE
 #include "overrides/native_host_movie/runtime_adapter.h"
 #endif
@@ -1666,10 +1595,7 @@ int main(int argc, char* argv[]) {
 #if defined(REO_BUILD_NATIVE_ROOM_CAMERA) && REO_BUILD_NATIVE_ROOM_CAMERA
     // REO_NATIVE_ROOM_CAMERA=1 | shadow | shadow-writes (docs/MODERN_CAMERA.md,
     // docs/native-gameplay/HYBRID_INTEGRATION_PLAN.md). Both File #1 and File #2.
-    // REO_NATIVE_RENDER=1 needs the camera hook (it publishes the frame state the native renderer
-    // draws); without an explicit REO_NATIVE_ROOM_CAMERA it is installed in shadow mode (original camera).
-    const char* native_render_camera = [] { const char* r = std::getenv("REO_NATIVE_RENDER"); return (r && !std::strcmp(r, "1")) ? "shadow" : nullptr; }();
-    if (const auto* requested = (std::getenv("REO_NATIVE_ROOM_CAMERA") && *std::getenv("REO_NATIVE_ROOM_CAMERA")) ? std::getenv("REO_NATIVE_ROOM_CAMERA") : native_render_camera; requested && *requested) {
+    if (const auto* requested = std::getenv("REO_NATIVE_ROOM_CAMERA"); requested && *requested) {
         using reo::native::room_camera_adapter::Mode;
         const Mode mode = !std::strcmp(requested, "1") ? Mode::native
                         : !std::strcmp(requested, "shadow") ? Mode::shadow
@@ -1697,18 +1623,6 @@ int main(int argc, char* argv[]) {
         if (std::strcmp(g.serial, "SLUS-20765") ||
             !reo::native::analog_control_adapter::install_before_run(runtime, mode))
             throw std::runtime_error("Selected native analog control unavailable; inspect build identity");
-    }
-#endif
-#if defined(REO_BUILD_NATIVE_ROOM_CAMERA) && REO_BUILD_NATIVE_ROOM_CAMERA && !defined(REO_GAME_FILE2)
-    // REO_NATIVE_INPUT=1 | shadow: button edges, repeat timing and controller routing
-    // 1B0980/1B0B80/1B0DB0 (File #1), docs/native-gameplay/HYBRID_INTEGRATION_PLAN.md step 4.
-    if (const auto* requested = std::getenv("REO_NATIVE_INPUT"); requested && *requested) {
-        const bool native = !std::strcmp(requested, "1");
-        if (!native && std::strcmp(requested, "shadow"))
-            throw std::runtime_error("REO_NATIVE_INPUT must be 1 or shadow");
-        if (std::strcmp(g.serial, "SLUS-20765") ||
-            !reo::native::input_adapter::install_before_run(runtime, native))
-            throw std::runtime_error("Selected native input unavailable; inspect build identity");
     }
 #endif
     // No PS2 hard drive on PC, so no HDD INSTALL in the main menu: the original HDD
@@ -1800,23 +1714,6 @@ int main(int argc, char* argv[]) {
         reo::subtitles::install(runtime);
     }
 #endif
-    // REO_GAME_RATE=60: the engine's own frame step (docs/native-gameplay/FRAME_DECOUPLING.md).
-    // The step byte holds log2 of the vblanks counted per game update (default 1 = 2 vblanks,
-    // 30 Hz); gameplay scales timers by 1 << step. Flip interval 0 lets an update take one
-    // vblank; the step follows the vblanks the previous update took, so game time stays real
-    // time. Chained after the cheats on the per-update service.
-    if (const char* rate = std::getenv("REO_GAME_RATE"); rate && !std::strcmp(rate, "60") &&
-        std::strcmp(g.serial, reo_game_rate::serial) == 0) {
-        reo_game_rate::previous = runtime.lookupFunction(reo_game_rate::service_at);
-        reo_game_rate::dma_wait = runtime.lookupFunction(reo_game_rate::dma_wait_at);
-        reo_game_rate::frame_end = runtime.lookupFunction(reo_game_rate::frame_end_at);
-        if (!reo_game_rate::previous || !reo_game_rate::dma_wait || !reo_game_rate::frame_end)
-            throw std::runtime_error("REO_GAME_RATE: frame service unavailable");
-        runtime.registerFunction(reo_game_rate::service_at, reo_game_rate::service);
-        runtime.registerFunction(reo_game_rate::dma_wait_at, reo_game_rate::timed_dma_wait);
-        runtime.registerFunction(reo_game_rate::frame_end_at, reo_game_rate::timed_frame_end);
-        std::fprintf(stderr, "[GAME-RATE] 60: flip interval 0, adaptive frame step (%s)\n", reo_game_rate::serial);
-    }
 #ifdef _WIN32
     reo::ScopedTimerResolution timerPrecision;
 #endif

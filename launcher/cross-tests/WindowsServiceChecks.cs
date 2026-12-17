@@ -8,6 +8,7 @@ internal static class WindowsServiceChecks {
         AudioOutputTests.Run(check);
         await AutomaticAccountTests.Run(check);
         BuildPathLinksTests.Run(check);
+        DiagnosticCaptureTests.Run(check);
         BundledRandomizerTests.Run(check);
         CheatCompatibilityTests.Run(check);
         ControllerDiscoveryTests.Run(check);

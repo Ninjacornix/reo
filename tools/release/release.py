@@ -176,9 +176,14 @@ def verify_package(path, tag=None, prerelease=None, source=None):
         members = entries(archive)
         required = {'Outbreak.Launcher.exe', 'XINPUT1_4.dll', 'reo-movie-check.exe',
                     'build-inputs.zip', 'build-inputs-file2.zip', 'distribution.json',
-                    'network-server/server-manifest.json', 'THIRD-PARTY-NOTICES.txt'}
+                    'network-server/server-manifest.json', 'THIRD-PARTY-NOTICES.txt',
+                    'recomplauncher.json'}
         if not required <= set(members):
             raise ValueError('Incomplete player package.')
+        recomp_launcher = json.loads(archive.read('recomplauncher.json').decode('utf-8-sig'))
+        if (recomp_launcher.get('format') != 1 or
+                'Outbreak.Launcher.exe' not in recomp_launcher.get('start', {}).get('program', [])):
+            raise ValueError('recomplauncher.json does not start the packaged launcher.')
         for name in members:
             if (PurePosixPath(name).suffix.lower() in ('.iso', '.elf', '.obj', '.db', '.ps2') or
                     PurePosixPath(name).name.lower() in ('reo_recomp.exe', 'reo_recomp_file2.exe', 'reo_launcher_game.exe')):

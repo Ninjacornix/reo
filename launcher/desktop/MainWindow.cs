@@ -11,10 +11,14 @@ public partial class MainWindow : Window {
     internal readonly string root;
     internal readonly Settings settings;
     readonly Controller controller = new();
-    readonly GameSession game = new();
+    internal readonly GameSession game = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     readonly string[] args;
     bool initialized, launching, previousRunning, backingUp, graphicsPreparing;
+    // --play [file1|file2]: a shortcut (e.g. a Steam non-Steam game) starts the game
+    // directly with the saved settings; the launcher stays minimized for input
+    // and closes when the game exits cleanly.
+    bool playFromCommandLine;
     // Headless captures hold animations and movies so every capture is deterministic.
     internal readonly bool staticCapture;
     public MainWindow() : this([]) { }
@@ -56,7 +60,6 @@ public partial class MainWindow : Window {
         ScreenFit.SelectedIndex = Array.IndexOf(DisplayOptions.Fits, settings.ResolvedFit);
         VSync.SelectedIndex = settings.ResolvedVSync switch { "off" => 1, "adaptive" => 2,
                                                               _ => 0 };
-        FpsCap.SelectedIndex = Array.IndexOf(Settings.FpsCaps, settings.ResolvedFpsCap);
         UpdateScreenFitHint();
         Fullscreen.IsChecked = settings.Fullscreen;
         SkipIntro.IsChecked = settings.SkipIntro;
@@ -189,8 +192,6 @@ public partial class MainWindow : Window {
             2 => "adaptive",
             _ => "on"
         };
-        if (FpsCap.SelectedIndex >= 0 && FpsCap.SelectedIndex < Settings.FpsCaps.Length)
-            settings.FpsCap = Settings.FpsCaps[FpsCap.SelectedIndex];
         var aspect = DisplayOptions.AspectChoices[
             Math.Clamp(AspectRatio.SelectedIndex, 0, DisplayOptions.AspectChoices.Length - 1)];
         settings.AspectRatio = aspect.Aspect;
@@ -242,6 +243,7 @@ public partial class MainWindow : Window {
         if (currentPage == "Controller" || captureTarget.Length != 0 || slowUiTick == 0)
             UpdateInputUi();
         bool running = game.Running;
+        PollCaptureHotkey(running);
         if (currentPage == "Graphics") RefreshGraphicsPreviewActivity();
         if (running != previousRunning)
             RefreshBackgroundVideos();
@@ -260,6 +262,15 @@ public partial class MainWindow : Window {
         BackupButton.IsEnabled = !updating && !running && !launching && !backingUp;
         RefreshCardAvailability();
         if (previousRunning && !running) {
+            if (playFromCommandLine && game.Process is { ExitCode: 0 }) {
+                playFromCommandLine = false;
+                Close();
+                return;
+            }
+            if (playFromCommandLine) {
+                playFromCommandLine = false;
+                WindowState = WindowState.Normal; // show why the game stopped
+            }
             _ = ShowGameExitStatus(game.Process!, Status.Text);
             LaunchButton.Content = PlayButtonLabel;
             LaunchButton.IsEnabled = true;
@@ -284,7 +295,8 @@ public partial class MainWindow : Window {
         if (ReferenceEquals(game.Process, process) && !launching && Status.Text == previousStatus)
             Status.Text = message;
     }
-    async void LaunchGame(object? sender, RoutedEventArgs e) {
+    async void LaunchGame(object? sender, RoutedEventArgs e) => await LaunchGameAsync();
+    async Task LaunchGameAsync() {
         string mode = settings.ResolvedCoopMode;
         if (mode == "host" && serverStarting) {
             Status.Text = "Wait until your game is open for friends (see Co-op).";
@@ -352,7 +364,8 @@ public partial class MainWindow : Window {
             UpdateRandomizerSeed();
             Status.Text = "Game running · Keep the launcher open for input" +
                           (game.RandomizerSeedSummary is { } seed ? " · " + seed : "") +
-                          (game.MovieStatus is { } movies ? " · " + movies : "");
+                          (game.MovieStatus is { } movies ? " · " + movies : "") +
+                          (game.CompatibilityMode != null ? " · Very slow mode (no Vulkan driver)" : "");
         } catch (OperationCanceledException) {
             controller.SessionEnabled = false;
             Status.Text = "Import canceled.";
@@ -480,6 +493,7 @@ public partial class MainWindow : Window {
     }
     async void OnLoaded(object? sender, RoutedEventArgs e) {
         if (staticCapture) return;
+        _ = Task.Run(VulkanProbe.Check); // loads the graphics driver; keep it off the UI thread
         _ = DetectGraphicsCard();
         ReportUpdateResult();
         if (!args.Any(a => a.StartsWith("--test-") || a is "--smoke-launch" or "--screenshot" or
@@ -492,6 +506,9 @@ public partial class MainWindow : Window {
             _ = DownloadArtworkAsync();
         if (settings.ResolvedCoopMode == "host" && args.Length == 0)
             await StartHosting();
+        int play = Array.IndexOf(args, "--play");
+        if (play >= 0)
+            await PlayFromCommandLine(play + 1 < args.Length && !args[play + 1].StartsWith("--") ? args[play + 1] : null);
         int screenshot = Array.IndexOf(args, "--screenshot");
         int page = Array.IndexOf(args, "--page");
         if (page >= 0 && page + 1 < args.Length &&
@@ -514,6 +531,29 @@ public partial class MainWindow : Window {
                 importCancellation = null;
                 Close();
             }
+        }
+    }
+
+    internal async Task PlayFromCommandLine(string? gameId) {
+        if (gameId != null) {
+            if (!Playable(gameId)) {
+                Status.Text = "--play: unknown game \"" + gameId + "\". Use file1 or file2.";
+                return;
+            }
+            settings.SelectedGame = gameId;
+            RefreshGameUi();
+        }
+        if (!settings.FilesPresent(root)) {
+            Status.Text = "Set up " + settings.Game.Name + " here before starting it from a shortcut.";
+            return;
+        }
+        playFromCommandLine = true;
+        WindowState = WindowState.Minimized;
+        await LaunchGameAsync();
+        if (!game.Running) {
+            // Launch refused or failed: the status line says why.
+            playFromCommandLine = false;
+            WindowState = WindowState.Normal;
         }
     }
 

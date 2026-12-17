@@ -122,6 +122,21 @@ internal static class ControllerDiscoveryTests {
             check(controller.SelectedDevice.Available && controller.State == new Pad(), "Same selected controller reconnects with a new handle and no stale held input");
             check(controller.AcceptReport(43, padded), "Reconnected Bluetooth controller accepts its first basic report");
             controller.Publish(); check(get(0, out var resumed) == 0 && resumed.Buttons == 0x1019, "Bluetooth reconnect resumes the native adapter without restarting the game");
+            var replacement = device with { Handle = 45, Path = btPath.ToUpperInvariant() };
+            snapshot = new(new() { 43, 45 }, new() { device, replacement }); now += 500; controller.Poll();
+            check(controller.AvailableDevices.Count(d => d.Kind == "playstation") == 1,
+                  "Overlapping HID handles for the same path produce one controller");
+            snapshot = new(new() { 45 }, new() { replacement }); now += 500; controller.Publish();
+            check(controller.SelectedDevice.Available && get(0, out var transferred) == 0 && transferred.Pad == new Pad(),
+                  "Retiring the old HID handle preserves availability and clears its held controls");
+            check(controller.AcceptReport(45, padded), "The replacement handle accepts input after the old handle disappears");
+            controller.Publish();
+            check(get(0, out var replacementInput) == 0 && replacementInput.Buttons == 0x1019,
+                  "The replacement HID handle continues through the native adapter");
+            snapshot = new(new(), new()); now += 500; controller.Poll();
+            snapshot = new(new() { 45 }, new() { replacement }); now += 500; controller.Poll();
+            check(controller.SelectedDevice.Available && controller.RawState == new Pad(),
+                  "A reconnected HID path still matches the saved selection when its casing changes");
         } finally {
             if (library != 0) NativeLibrary.Free(library);
             Environment.SetEnvironmentVariable("REO_LAUNCHER_PAD_MAP", previous);

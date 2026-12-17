@@ -1,0 +1,83 @@
+diff --git a/ps2xRecomp/src/lib/code_generator.cpp b/ps2xRecomp/src/lib/code_generator.cpp
+index 4bed214..998e685 100644
+--- a/ps2xRecomp/src/lib/code_generator.cpp
++++ b/ps2xRecomp/src/lib/code_generator.cpp
+@@ -3147,14 +3147,14 @@ namespace ps2recomp
+         uint8_t ft_reg = inst.rt;
+ 
+         // PS2 VU0 vdiv: division by zero returns max float (0x7F7FFFFF) with sign preserved
+-        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); if (ft != 0.0f) {{ ctx->vu0_q = fs / ft; }} else {{ uint32_t sign = (std::bit_cast<uint32_t>(fs) ^ std::bit_cast<uint32_t>(ft)) & 0x80000000u; uint32_t maxf = 0x7F7FFFFFu | sign; ctx->vu0_q = std::bit_cast<float>(maxf); }} }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); fs = ps2_vu_clamp_f(fs); ft = ps2_vu_clamp_f(ft); if (ft != 0.0f) {{ ctx->vu0_q = ps2_vu_clamp_f(fs / ft); }} else {{ uint32_t sign = (std::bit_cast<uint32_t>(fs) ^ std::bit_cast<uint32_t>(ft)) & 0x80000000u; uint32_t maxf = 0x7F7FFFFFu | sign; ctx->vu0_q = std::bit_cast<float>(maxf); }} }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VSQRT(const Instruction &inst)
+     {
+         uint8_t ftf = inst.vectorInfo.ftf;
+         uint8_t ft_reg = inst.rt;
+-        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = sqrtf(std::max(0.0f, ft)); }}", ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = sqrtf(std::max(0.0f, ps2_vu_clamp_f(ft))); }}", ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VRSQRT(const Instruction &inst)
+@@ -3162,7 +3162,7 @@ namespace ps2recomp
+         uint8_t ftf = inst.vectorInfo.ftf;
+         uint8_t ft_reg = inst.rt;
+         // PS2 VU0 vrsqrt: division by zero returns max float (0x7F7FFFFF)
+-        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); if (ft > 0.0f) {{ ctx->vu0_q = 1.0f / sqrtf(ft); }} else {{ uint32_t maxf = 0x7F7FFFFFu; ctx->vu0_q = std::bit_cast<float>(maxf); }} }}", ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ft = ps2_vu_clamp_f(ft); if (ft > 0.0f) {{ ctx->vu0_q = 1.0f / sqrtf(ft); }} else {{ uint32_t maxf = 0x7F7FFFFFu; ctx->vu0_q = std::bit_cast<float>(maxf); }} }}", ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VMTIR(const Instruction &inst)
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+index fcaab77..be33f83 100644
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -142,13 +142,31 @@ static inline uint32_t ps2_plzcw32(uint32_t x)
+ #define PS2_PNOR(a, b) _mm_xor_si128(_mm_or_si128((__m128i)(a), (__m128i)(b)), _mm_set1_epi32(0xFFFFFFFF))
+ 
+ // PS2 VU (Vector Unit) operations
+-#define PS2_VADD(a, b) _mm_add_ps((__m128)(a), (__m128)(b))
+-#define PS2_VSUB(a, b) _mm_sub_ps((__m128)(a), (__m128)(b))
+-#define PS2_VMUL(a, b) _mm_mul_ps((__m128)(a), (__m128)(b))
++// VU floats have no infinity or NaN: a result that overflows saturates to
++// +/-max float (0x7F7FFFFF with the sign kept). Lanes whose exponent is all
++// ones become sign|0x7F7FFFFF, like PCSX2's sign-preserving clamp. Without it
++// x*x of 2^127 becomes +inf, VRSQRT of it 0, and a walk direction (0,0,0).
++static inline __m128 ps2_vu_clamp(__m128 v)
++{
++    const __m128i bits = _mm_castps_si128(v);
++    const __m128i exponent = _mm_set1_epi32(0x7F800000);
++    const __m128i special = _mm_cmpeq_epi32(_mm_and_si128(bits, exponent), exponent);
++    const __m128i saturated = _mm_or_si128(_mm_and_si128(bits, _mm_set1_epi32(static_cast<int>(0x80000000u))),
++                                           _mm_set1_epi32(0x7F7FFFFF));
++    return _mm_castsi128_ps(_mm_or_si128(_mm_and_si128(special, saturated), _mm_andnot_si128(special, bits)));
++}
++static inline float ps2_vu_clamp_f(float v)
++{
++    const uint32_t bits = std::bit_cast<uint32_t>(v);
++    return (bits & 0x7F800000u) == 0x7F800000u ? std::bit_cast<float>((bits & 0x80000000u) | 0x7F7FFFFFu) : v;
++}
++#define PS2_VADD(a, b) ps2_vu_clamp(_mm_add_ps((__m128)(a), (__m128)(b)))
++#define PS2_VSUB(a, b) ps2_vu_clamp(_mm_sub_ps((__m128)(a), (__m128)(b)))
++#define PS2_VMUL(a, b) ps2_vu_clamp(_mm_mul_ps((__m128)(a), (__m128)(b)))
+ // VU outer product (OPMULA/OPMSUB): lanes x,y,z = a.y*b.z, a.z*b.x, a.x*b.y (w = a.w*b.w, masked by callers)
+-#define PS2_VOPMUL(a, b) _mm_mul_ps(_mm_shuffle_ps((__m128)(a), (__m128)(a), _MM_SHUFFLE(3, 0, 2, 1)), _mm_shuffle_ps((__m128)(b), (__m128)(b), _MM_SHUFFLE(3, 1, 0, 2)))
+-#define PS2_VDIV(a, b) _mm_div_ps((__m128)(a), (__m128)(b))
+-#define PS2_VMULQ(a, q) _mm_mul_ps((__m128)(a), _mm_set1_ps(q))
++#define PS2_VOPMUL(a, b) ps2_vu_clamp(_mm_mul_ps(_mm_shuffle_ps((__m128)(a), (__m128)(a), _MM_SHUFFLE(3, 0, 2, 1)), _mm_shuffle_ps((__m128)(b), (__m128)(b), _MM_SHUFFLE(3, 1, 0, 2))))
++#define PS2_VDIV(a, b) ps2_vu_clamp(_mm_div_ps((__m128)(a), (__m128)(b)))
++#define PS2_VMULQ(a, q) ps2_vu_clamp(_mm_mul_ps((__m128)(a), _mm_set1_ps(q)))
+ #define PS2_VBLEND(a, b, mask) PS2_BLENDV_PS((__m128)(a), (__m128)(b), (__m128)(mask))
+ 
+ // Memory access helpers - Hybrid Fast/Slow Path
+@@ -678,8 +696,8 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
+ #define PS2_PROT3W(rs) _mm_shuffle_epi32(rs, _MM_SHUFFLE(0, 3, 2, 1))
+ 
+ // Additional VU0 operations
+-#define PS2_VSQRT(x) sqrtf(x)
+-#define PS2_VRSQRT(x) (1.0f / sqrtf(x))
++#define PS2_VSQRT(x) ps2_vu_clamp_f(sqrtf(ps2_vu_clamp_f(x)))
++#define PS2_VRSQRT(x) ps2_vu_clamp_f(1.0f / sqrtf(ps2_vu_clamp_f(x)))
+ 
+ #define GPR_U32(ctx_ptr, reg_idx) ((reg_idx == 0) ? 0U : static_cast<uint32_t>(PS2_EXTRACT_EPI32_0(ctx_ptr->r[reg_idx])))
+ #define GPR_S32(ctx_ptr, reg_idx) ((reg_idx == 0) ? 0 : PS2_EXTRACT_EPI32_0(ctx_ptr->r[reg_idx]))
