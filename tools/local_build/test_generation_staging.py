@@ -141,7 +141,7 @@ class GenerationStagingTests(unittest.TestCase):
         self.assertFalse(self.parent.exists())
 
     def test_long_unicode_staging_and_destination_paths(self):
-        self.work=self.root/'long'/('w'*130)/('éЖ'*20)
+        self.work=self.root/'long'/('w'*130)/('x'*60)/('éЖ'*20)
         extended(self.work).mkdir(parents=True)
         self.generated=self.work/'project/recomp/config';self.parent=self.work/'generation-staging'
         parent=generation_staging_parent(self.kit,self.generated,self.work,self.output)
