@@ -2,6 +2,7 @@
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     message(FATAL_ERROR "The Linux port currently targets x86-64")
 endif()
+add_compile_options(-msse4.1)
 find_package(OpenGL REQUIRED COMPONENTS OpenGL GLX)
 find_package(Threads REQUIRED)
 set(PS2RECOMP_LIBS
