@@ -942,6 +942,9 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
         APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
 
+    set_property(SOURCE overrides/reo_fast_memcard.cpp TARGET_DIRECTORY ${TARGET_NAME}
+        APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
+
     if(REO_BUILD_GPU_GS)
 
         set_property(SOURCE reo_bootstrap.cpp TARGET_DIRECTORY ${TARGET_NAME}
