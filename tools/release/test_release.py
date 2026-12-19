@@ -71,10 +71,26 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(ref=ref), patch.dict(os.environ, {**pushed, 'GITHUB_REF': ref}), \
                     self.assertRaises(ValueError):
                 release.requested_options()
-        # A manual run is always a dry run, whatever was requested.
+        # A manual run is a dry run unless publishing was explicitly requested.
         manual = {'GITHUB_EVENT_NAME': 'workflow_dispatch', 'RELEASE_TAG': 'v1.0.20-rc3', 'PRERELEASE': 'true'}
-        with patch.dict(os.environ, manual):
-            self.assertEqual(release.requested_options()['publication'], 'validate-only')
+        for requested, publication in ((None, 'validate-only'), ('false', 'validate-only'), ('', 'validate-only'),
+                                       ('true', 'publish')):
+            environment = {**manual, **({} if requested is None else {'PUBLISH': requested})}
+            with self.subTest(publish=requested), patch.dict(os.environ, environment, clear=False):
+                if requested is None:
+                    os.environ.pop('PUBLISH', None)
+                self.assertEqual(release.requested_options()['publication'], publication)
+
+    def test_input_repository_defaults_to_this_repository_and_is_validated(self):
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo', 'INPUTS_REPOSITORY': ''}):
+            self.assertEqual(release.inputs_repository(), 'owner/repo')
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo', 'INPUTS_REPOSITORY': 'Upstream/reo'}):
+            self.assertEqual(release.inputs_repository(), 'Upstream/reo')
+        for bad in ('upstream', 'a/b/c', '../x', 'owner/re po', 'owner/repo;rm', '-owner/repo', 'owner/..'):
+            with self.subTest(repo=bad), patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo',
+                                                                 'INPUTS_REPOSITORY': bad}), \
+                    self.assertRaises(ValueError):
+                release.inputs_repository()
 
     def test_reuse_refuses_changed_game_sources_and_recipes(self):
         release.check_reuse(['launcher/OnlineOptions.cs', '.github/workflows/release.yml',
@@ -247,6 +263,58 @@ class ReleaseTests(unittest.TestCase):
             release.publish(self.root)
         api.assert_not_called()
 
+    def tag_spies(self, existing):
+        calls = []
+        def api(path, method='GET', data=None):
+            calls.append((path, method, data))
+            if '/git/ref/tags/' in path and method == 'GET':
+                if existing is None:
+                    raise RuntimeError('gh failed (1): gh: Not Found (HTTP 404)')
+                return {'object': existing}
+            return {}
+        return api, calls
+
+    def test_manual_publish_creates_missing_tag_on_validated_commit(self):
+        plan = self.make_plan()
+        api, calls = self.tag_spies(None)
+        with patch.dict(os.environ, {'GITHUB_SHA': plan['source'], 'GITHUB_REPOSITORY': plan['repository']}), \
+                patch.object(release, 'api', side_effect=api):
+            release.create_tag(self.root)
+        self.assertEqual(calls[-1], ('repos/owner/repo/git/refs', 'POST',
+                                     {'ref': 'refs/tags/v1.0.20-rc3', 'sha': plan['source']}))
+
+    def test_existing_tag_is_never_moved(self):
+        plan = self.make_plan()
+        api, calls = self.tag_spies({'type': 'commit', 'sha': 'b' * 40})
+        with patch.dict(os.environ, {'GITHUB_SHA': plan['source'], 'GITHUB_REPOSITORY': plan['repository']}), \
+                patch.object(release, 'api', side_effect=api):
+            release.create_tag(self.root)
+        self.assertFalse(any(method != 'GET' for _, method, _ in calls))
+        # Publication then refuses the tag that names another commit.
+        api, _ = self.publish_spies(plan, existing={'type': 'commit', 'sha': 'b' * 40})
+        with patch.dict(os.environ, {'GITHUB_SHA': plan['source'], 'GITHUB_REPOSITORY': plan['repository']}), \
+                patch.object(release, 'api', side_effect=api), patch.object(release, 'run') as run, \
+                self.assertRaisesRegex(ValueError, 'Existing tag'):
+            release.publish(self.root)
+        run.assert_not_called()
+
+    def test_tag_creation_refuses_dry_runs_other_commits_and_lookup_errors(self):
+        self.make_plan(publication='validate-only')
+        with patch.object(release, 'api') as api:
+            release.create_tag(self.root)
+        api.assert_not_called()
+        (self.root / 'assets').rename(self.root / 'old-assets')
+        plan = self.make_plan()
+        with patch.dict(os.environ, {'GITHUB_SHA': 'b' * 40, 'GITHUB_REPOSITORY': 'owner/repo'}), \
+                patch.object(release, 'api') as api, self.assertRaisesRegex(ValueError, 'another commit'):
+            release.create_tag(self.root)
+        api.assert_not_called()
+        with patch.dict(os.environ, {'GITHUB_SHA': plan['source'], 'GITHUB_REPOSITORY': plan['repository']}), \
+                patch.object(release, 'api', side_effect=RuntimeError('gh failed (1): HTTP 403')) as api, \
+                self.assertRaisesRegex(RuntimeError, '403'):
+            release.create_tag(self.root)
+        self.assertEqual(api.call_count, 1)
+
     def test_missing_tag_does_not_create_release(self):
         plan = self.make_plan()
         with patch.dict(os.environ, {'GITHUB_SHA': plan['source'], 'GITHUB_REPOSITORY': plan['repository']}), \
@@ -299,6 +367,46 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(release, 'api') as api:
             release.publish(work)
         api.assert_not_called()
+
+    def test_prepare_reuses_kits_from_another_repository(self):
+        (self.root / 'launcher').mkdir()
+        (self.root / 'launcher/Updates.cs').write_text('public const string DefaultVersion = "1.0.20";')
+        seed, target = 'v1.0.20-rc2', 'v1.0.20-fork1'
+        downloads = {f'RE-Outbreak-{seed}-Windows-x64.zip': player_package(seed, 'b' * 40),
+                     f'RE-Outbreak-{seed}-Dependency-Sources.zip': zipped({'LICENSE': b'independent sources'})}
+        metadata = {'prerelease': True, 'draft': False, 'assets':
+                    [{'name': name, 'digest': 'sha256:' + hashlib.sha256(value).hexdigest()}
+                     for name, value in downloads.items()]}
+        work, commands = self.root / 'work', []
+        def runner(*command, **kwargs):
+            commands.append(command)
+            if command[:3] == ('git', 'rev-parse', 'HEAD'):
+                return 'a' * 40
+            if command[:2] == ('git', 'rev-parse'):
+                self.assertEqual(command[2], f'refs/release-inputs/{seed}^{{commit}}')
+                return 'b' * 40
+            if command[:2] in (('git', 'fetch'), ('git', 'diff')):
+                return ''
+            if command[:3] == ('gh', 'release', 'download'):
+                self.assertEqual(command[command.index('--repo') + 1], 'Upstream/reo')
+                name = command[command.index('--pattern') + 1]
+                (work / name).write_bytes(downloads[name])
+                return ''
+            raise AssertionError(command)
+        environment = {'RELEASE_TAG': target, 'PRERELEASE': 'true', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                       'GITHUB_REPOSITORY': 'fork/reo', 'INPUTS_REPOSITORY': 'Upstream/reo',
+                       'INPUTS_RELEASE': seed, 'GITHUB_SHA': 'a' * 40, 'GITHUB_REF': 'refs/heads/main',
+                       'PUBLISH': 'true'}
+        with patch.dict(os.environ, environment), patch.object(release, 'run', side_effect=runner), \
+                patch.object(release, 'api', return_value=metadata) as api:
+            release.prepare(self.root, work)
+        self.assertEqual(api.call_args.args, (f'repos/Upstream/reo/releases/tags/{seed}',))
+        fetch = next(c for c in commands if c[:2] == ('git', 'fetch'))
+        self.assertIn('https://github.com/Upstream/reo.git', fetch)
+        self.assertIn(f'refs/tags/{seed}:refs/release-inputs/{seed}', fetch)
+        opts = json.loads((work / 'options.json').read_text())
+        self.assertEqual((opts['repository'], opts['inputsRepository'], opts['publication']),
+                         ('fork/reo', 'Upstream/reo', 'publish'))
 
     def test_stable_preparation_from_develop_refused_before_network(self):
         environment = {'RELEASE_TAG': 'v1.0.20', 'PRERELEASE': 'false', 'GITHUB_EVENT_NAME': 'workflow_dispatch',

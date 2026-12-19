@@ -50,34 +50,49 @@ checks, scenario routes and final RC1 package validation remain separate. A gree
 CI run establishes only the coverage above. The existing Linux portable
 foundations workflow remains available for its focused Linux checks.
 
-## Windows releases from version tags
+## Windows releases
 
-A release is published only when a maintainer pushes a version tag. Merges and
-branch pushes never create a tag, prerelease or release, and CI never creates or
-moves tags. To release, tag the exact commit and push the tag:
+A release is published when a maintainer pushes a version tag, or from a manual
+run with **publish** ticked. Merges and branch pushes never create a tag,
+prerelease or release, and CI never moves an existing tag.
+
+### From a pushed tag
 
 ```
 git tag v1.0.20-rc3 <commit>
 git push origin v1.0.20-rc3
 ```
 
-The tag push starts **Prepare Windows release** for that commit. A suffix
-(`v1.0.20-rc3`) makes a testing prerelease that is never marked Latest; no suffix
-(`v1.0.20`) makes a stable release, which is refused unless the tagged commit is
-on `main`. The tag's numeric version must match the committed launcher
-`DefaultVersion`. The game kits are reused from the release named by the
-repository variable `RELEASE_INPUTS`, or `v1.0.20` when it is unset.
+The tag push starts **Prepare Windows release** for that commit.
 
-**Actions → Prepare Windows release → Run workflow** remains available as a
-validate-only dry run. It packages and checks the selected branch but never
-creates a tag or release:
+### From the Actions tab
+
+**Actions → Prepare Windows release → Run workflow**, pick the branch (use `main`
+for a stable release), fill in the version and tick **publish**. The workflow
+packages and checks the selected commit first; only after every check passed does
+it create the tag on that commit and publish the release. Leave **publish** off for
+a dry run that packages and checks but creates nothing.
 
 | Input | Meaning |
 | --- | --- |
-| `tag` | Version to validate, such as `v1.0.20-rc3` or `v1.0.20`. |
-| `prerelease` | Validate as a prerelease (requires a suffix) or as stable (no suffix, branch `main`). |
+| `tag` | Version, such as `v1.0.20-rc3` or `v1.0.20`. |
+| `publish` | Create the tag and the GitHub release. Off: validate-only dry run. |
+| `prerelease` | A testing prerelease (requires a suffix) or stable (no suffix, branch `main`). |
 | `inputs_release` | Existing published release supplying both verified game kits and the matching dependency source archive. Defaults to `v1.0.20`. |
-| `notes` | Optional release notes preview. CI appends the source commit, reused input release and validation limits. |
+| `inputs_repository` | Repository holding `inputs_release`, such as `Ninjacornix/reo`. Empty: this repository (or the `RELEASE_INPUTS_REPOSITORY` variable). A fork without releases of its own reuses its upstream's kits this way. |
+| `notes` | Optional release notes. CI appends the source commit, reused input release and validation limits. |
+
+The tag is created with the workflow token, so it does not start a second release
+run. GitHub refuses that token a tag on a commit whose workflow files differ from
+the default branch; run from the default branch, or push the tag yourself as above.
+
+### Common rules
+
+A suffix (`v1.0.20-rc3`) makes a testing prerelease that is never marked Latest; no
+suffix (`v1.0.20`) makes a stable release, which is refused unless the commit is on
+`main`. The numeric version must match the committed launcher `DefaultVersion`
+(`launcher/Updates.cs`). The game kits are reused from the release named by the
+input above, or the repository variable `RELEASE_INPUTS`, or `v1.0.20` when unset.
 
 The workflow verifies GitHub's SHA-256 asset digests, the player package inventory,
 both sealed kit inventories and edition identities. Reuse is limited to unchanged
@@ -88,9 +103,9 @@ complete Windows player ZIP and dependency-source ZIP with checksums, and tests
 the extracted player package. It does not compile owned games or rerun gameplay;
 missing game validation receipts remain pending rather than inheriting old passes.
 
-The publication job runs only for a pushed version tag, after successful
-packaging and UI checks. It verifies that the tag still names the validated
-commit, uploads to a draft release, verifies all uploaded asset hashes, then
+The publication job runs for a pushed version tag or a manual publish run, after
+successful packaging and UI checks. It verifies that the tag still names the
+validated commit, uploads to a draft release, verifies all uploaded asset hashes, then
 publishes it. Published release assets are not replaced on reruns; a failed
 upload can leave a draft for manual recovery. The normal token has repository
 write access only in that publication job; an optional `RELEASE_TOKEN` can be

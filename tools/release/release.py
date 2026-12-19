@@ -1,4 +1,4 @@
-"""Package verified existing game inputs; publish only for a pushed version tag."""
+"""Package verified existing game inputs; publish for a pushed version tag or a manual publish run."""
 import argparse
 import hashlib
 import io
@@ -16,6 +16,7 @@ ELFS = {'file1': '06bd5fd7243144cd30cdd0c0023763a369738cb91b177b35e85f6a4782b4ca
 GAME_INPUTS = ('game/', 'media/', 'network/', 'runtime/', 'recomp/', 'src/',
                'cmake/', 'deps/', 'third_party/', 'tools/local_build/', 'tools/parallel_gs_backend/',
                'tools/vu_whole_aot/', 'tools/elf_analyze/')
+REPOSITORY = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}'
 TAG = r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*))?'
 
 
@@ -49,9 +50,10 @@ def options(tag, prerelease, publication):
 
 
 def requested_options():
-    """A pushed version tag publishes that tag; a manual run only validates.
+    """A pushed version tag publishes that tag; a manual run validates, or publishes when asked.
 
-    CI never creates tags: a release exists only after a maintainer pushes its tag.
+    A manual run with PUBLISH=true creates its tag on the dispatched commit only after
+    every package check passed (see create_tag). Without it the run is a dry run.
     The suffix decides the kind: v1.0.20-rc3 is a prerelease, v1.0.20 is stable.
     """
     if os.environ.get('GITHUB_EVENT_NAME') == 'push':
@@ -63,7 +65,16 @@ def requested_options():
         if not match:
             raise ValueError('Pushed tag is not a version tag (vMAJOR.MINOR.PATCH[-suffix]).')
         return options(tag, bool(match[4]), 'publish')
-    return options(os.environ['RELEASE_TAG'], os.environ['PRERELEASE'] == 'true', 'validate-only')
+    publication = 'publish' if os.environ.get('PUBLISH') == 'true' else 'validate-only'
+    return options(os.environ['RELEASE_TAG'], os.environ['PRERELEASE'] == 'true', publication)
+
+
+def inputs_repository():
+    """Repository whose release supplies the game kits: this one unless another is named."""
+    repo = os.environ.get('INPUTS_REPOSITORY', '').strip() or os.environ['GITHUB_REPOSITORY']
+    if not re.fullmatch(REPOSITORY, repo) or '..' in repo:
+        raise ValueError('Name the input release repository as owner/name.')
+    return repo
 
 
 def sha(path):
@@ -204,6 +215,7 @@ def prepare(root, work):
     repo, seed = os.environ['GITHUB_REPOSITORY'], os.environ['INPUTS_RELEASE']
     if not re.fullmatch(TAG, seed):
         raise ValueError('Select an existing versioned release for the game input kits.')
+    inputs_repo = inputs_repository()
     source = run('git', 'rev-parse', 'HEAD', cwd=root)
     if source != os.environ['GITHUB_SHA']:
         raise ValueError('Checkout does not match the dispatched commit.')
@@ -218,11 +230,18 @@ def prepare(root, work):
     version_source = (root / 'launcher/Updates.cs').read_text(encoding='utf-8-sig')
     if not re.search(r'DefaultVersion\s*=\s*"' + re.escape(opts['version']) + '"', version_source):
         raise ValueError('Commit the matching launcher DefaultVersion before preparing this version.')
-    seed_source = run('git', 'rev-parse', 'refs/tags/' + seed + '^{commit}', cwd=root)
+    seed_ref = 'refs/tags/' + seed
+    if inputs_repo != repo:
+        # Another repository's tag is fetched into its own namespace so it can never
+        # replace or shadow a tag of this repository.
+        seed_ref = 'refs/release-inputs/' + seed
+        run('git', 'fetch', '--no-tags', '--force', f'https://github.com/{inputs_repo}.git',
+            f'refs/tags/{seed}:{seed_ref}', cwd=root)
+    seed_source = run('git', 'rev-parse', seed_ref + '^{commit}', cwd=root)
     changed = run('git', 'diff', '--no-renames', '--name-only', seed_source, source, cwd=root).splitlines()
     check_reuse(changed)
     work.mkdir(parents=True, exist_ok=False)
-    metadata = api(f'repos/{repo}/releases/tags/{seed}')
+    metadata = api(f'repos/{inputs_repo}/releases/tags/{seed}')
     if metadata.get('draft'):
         raise ValueError('Reuse kits from an existing published release.')
     names = [f'RE-Outbreak-{seed}-Windows-x64.zip', f'RE-Outbreak-{seed}-Dependency-Sources.zip']
@@ -231,7 +250,7 @@ def prepare(root, work):
         asset = assets[name]
         if not re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest') or ''):
             raise ValueError('Input release asset has no GitHub SHA-256 digest: ' + name)
-        run('gh', 'release', 'download', seed, '--repo', repo, '--pattern', name, '--dir', str(work))
+        run('gh', 'release', 'download', seed, '--repo', inputs_repo, '--pattern', name, '--dir', str(work))
         if sha(work / name) != asset['digest'][7:]:
             raise ValueError('Downloaded release asset hash mismatch: ' + name)
     dist = verify_package(work / names[0], seed, bool(metadata['prerelease']), seed_source)
@@ -248,13 +267,14 @@ def prepare(root, work):
     with zipfile.ZipFile(work / names[1]) as archive:
         if archive.testzip() is not None:
             raise ValueError('Dependency source archive is corrupt.')
-    opts.update(repository=repo, source=source, inputsRelease=seed, inputsSource=seed_source,
+    opts.update(repository=repo, source=source, inputsRepository=inputs_repo, inputsRelease=seed,
+                inputsSource=seed_source,
                 dependencySources=names[1], dependencySourcesSha256=sha(work / names[1]),
                 gameInputs={key: dist[key] for key in ('kitSha256', 'inputsSha256',
                                                       'file2KitSha256', 'file2InputsSha256')})
     write_json(work / 'options.json', opts)
     print(json.dumps({'tag': opts['tag'], 'source': source, 'publication': opts['publication'],
-                      'inputsRelease': seed, 'gameInputsChanged': False}))
+                      'inputsRepository': inputs_repo, 'inputsRelease': seed, 'gameInputsChanged': False}))
 
 
 def finalize(work):
@@ -277,18 +297,23 @@ def finalize(work):
     write_json(work / 'release-plan.json', opts)
     notes = os.environ.get('RELEASE_NOTES', '').strip() or ('# RE: Outbreak ' + opts['tag'])
     notes += (f'\n\nBuilt from `{opts["source"]}`. Reuses unchanged, hash-verified File #1 and File #2 '
-              f'game input kits and dependency sources from `{opts["inputsRelease"]}`. '
+              f'game input kits and dependency sources from `{inputs_label(opts)}`. '
               'The launcher and package are rebuilt and checked in CI. Game compilation and gameplay '
               'are not rerun by this workflow.\n')
     (work / 'release-notes.md').write_text(notes, encoding='utf-8')
 
 
-def publish(work):
+def inputs_label(opts):
+    repo = opts.get('inputsRepository', opts['repository'])
+    return opts['inputsRelease'] if repo == opts['repository'] else f'{repo}@{opts["inputsRelease"]}'
+
+
+def verified_plan(work):
+    """The release plan, refused unless it belongs to this commit and its assets are intact."""
     opts = json.loads((work / 'release-plan.json').read_text())
-    checked = options(opts['tag'], opts['prerelease'], opts['publication'])
-    if checked['publication'] == 'validate-only':
-        print('Validate-only: no GitHub tag or release created.')
-        return
+    options(opts['tag'], opts['prerelease'], opts['publication'])
+    if opts['publication'] == 'validate-only':
+        return opts
     if (opts['source'] != os.environ['GITHUB_SHA'] or
             opts['repository'] != os.environ['GITHUB_REPOSITORY']):
         raise ValueError('Release artifact belongs to another commit or repository.')
@@ -298,9 +323,38 @@ def publish(work):
             raise ValueError('Invalid release asset name.')
         if sha(work / 'assets' / name) != asset['sha256']:
             raise ValueError('Release artifact hash mismatch: ' + name)
+    return opts
+
+
+def create_tag(work):
+    """Manual publish runs: tag the validated commit, after packaging and checks passed.
+
+    An existing tag is never moved; it must already name the validated commit.
+    """
+    opts = verified_plan(work)
+    if opts['publication'] != 'publish':
+        print('Validate-only: no GitHub tag created.')
+        return
     repo, tag = opts['repository'], opts['tag']
-    # The maintainer's pushed tag must still name the validated commit; CI never moves
-    # or creates tags.
+    try:
+        api(f'repos/{repo}/git/ref/tags/{tag}')
+    except RuntimeError as error:
+        if '404' not in str(error) and 'Not Found' not in str(error):
+            raise
+        api(f'repos/{repo}/git/refs', 'POST', {'ref': f'refs/tags/{tag}', 'sha': opts['source']})
+        print(f'Created tag {tag} at {opts["source"]}.')
+        return
+    print(f'Tag {tag} already exists; publication checks that it names the validated commit.')
+
+
+def publish(work):
+    opts = verified_plan(work)
+    if opts['publication'] == 'validate-only':
+        print('Validate-only: no GitHub tag or release created.')
+        return
+    repo, tag = opts['repository'], opts['tag']
+    # The tag (pushed by a maintainer, or created by create_tag for a manual publish
+    # run) must still name the validated commit; CI never moves tags.
     ref = api(f'repos/{repo}/git/ref/tags/{tag}')['object']
     for _ in range(8):
         if ref['type'] != 'tag':
@@ -325,7 +379,7 @@ def publish(work):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('prepare', 'finalize', 'publish'))
+    parser.add_argument('command', choices=('prepare', 'finalize', 'tag', 'publish'))
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--root', type=Path, default=Path.cwd())
     args = parser.parse_args()
@@ -333,5 +387,7 @@ if __name__ == '__main__':
         prepare(args.root.resolve(), args.work.resolve())
     elif args.command == 'finalize':
         finalize(args.work.resolve())
+    elif args.command == 'tag':
+        create_tag(args.work.resolve())
     else:
         publish(args.work.resolve())
