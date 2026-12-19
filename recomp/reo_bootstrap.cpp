@@ -23,6 +23,13 @@
 #include "runtime/core/macos_run_control.h"
 #include "runtime/input/macos_input.h"
 #endif
+#if defined(__linux__)
+// Signal-driven shutdown and live audio/subtitle settings are plain POSIX; Linux shares them.
+#include "runtime/core/macos_run_control.h"
+// GLFW 3.4 (bundled with raylib 5.5) would pick Wayland when available; the Vulkan
+// presenter attaches to an X11 window, which XWayland provides on Wayland desktops.
+extern "C" void glfwInitHint(int hint, int value);
+#endif
 
 #include "gs_backend_route.h"
 #if __has_include("ps2_codegen_features.h")
@@ -1314,6 +1321,9 @@ int main(int argc, char* argv[]) {
 #if defined(REO_GAME_FILE1) || defined(REO_GAME_FILE2)
     if (std::getenv("REO_MOD_ENEMY_SPAWN_SEED")) ramBackingBytes = 2u * PS2_RAM_SIZE;
 #endif
+#if defined(__linux__)
+    glfwInitHint(0x00050003 /* GLFW_PLATFORM */, 0x00060004 /* GLFW_PLATFORM_X11 */);
+#endif
 #ifdef __APPLE__
     if (!std::getenv("REO_HEADLESS") && !reo::macos_input::display_available()) {
         fprintf(stderr,"[BOOT] No awake display is available. Wake the display and launch the game again.\n");
@@ -1820,7 +1830,7 @@ int main(int argc, char* argv[]) {
 #ifdef _WIN32
     reo::ScopedTimerResolution timerPrecision;
 #endif
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
     reo::ScopedMacRunControl macRunControl([&runtime] { runtime.requestStop(); },
         [](const char* audio, const char* subtitles) {
             reo::audio::applyEnvironmentLevels(audio);

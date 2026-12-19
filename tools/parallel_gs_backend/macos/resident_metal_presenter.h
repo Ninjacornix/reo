@@ -131,7 +131,7 @@ class ResidentMetalPresenter {
             throw std::runtime_error("macOS presentation shader unavailable");
         const char* aa = std::getenv("REO_POST_AA");
         if (aa && std::strcmp(aa, "smaa") == 0)
-            smaa_ = std::make_unique<ResidentSmaa>(device_, vertex);
+            smaa_ = std::make_unique<ResidentSmaa>(device_, vertex, uint32_t(sizeof(Parameters)));
     }
     ResidentMetalPresenter(const ResidentMetalPresenter&) = delete;
     ~ResidentMetalPresenter() {

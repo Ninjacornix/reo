@@ -40,10 +40,21 @@ internal static class KeyboardInputTests {
         bool unknown=false;try{InputMapping.BindKeyboard(bindings,"not-an-action",65);}catch(ArgumentException){unknown=true;}
         check(unknown&&JsonSerializer.Serialize(bindings)==before,"unknown action cannot change saved bindings");
         ModernCameraKeyboard(check);
+        LinuxKeyMapping(check);
         ModernCameraEnvironment(check);
     }
 
     // Modern camera: movement keys drive the left stick (camera-relative) instead of the D-pad.
+    static void LinuxKeyMapping(Action<bool,string> check) {
+        // The native Linux game reads raylib/GLFW key codes; every default binding must translate.
+        check(InputMapping.KeyboardDefaults().Values.All(key=>PlatformRuntime.LinuxKey(key)>0),"every default key has a Linux key code");
+        check(PlatformRuntime.LinuxKey('W')=='W'&&PlatformRuntime.LinuxKey('7')=='7',"Linux letters and digits keep their ASCII codes");
+        check(PlatformRuntime.LinuxKey(13)==257&&PlatformRuntime.LinuxKey(8)==259&&PlatformRuntime.LinuxKey(32)==32,"Linux Enter, Backspace and Space use GLFW codes");
+        check(PlatformRuntime.LinuxKey(38)==265&&PlatformRuntime.LinuxKey(40)==264&&PlatformRuntime.LinuxKey(37)==263&&PlatformRuntime.LinuxKey(39)==262,"Linux arrows use GLFW codes");
+        check(PlatformRuntime.LinuxKey(0)==0&&PlatformRuntime.LinuxKey(112)==290&&PlatformRuntime.LinuxKey(105)==329,"Linux unbound, F1 and keypad keys translate");
+        bool rejected=false;try{PlatformRuntime.LinuxKey(255);}catch(IOException){rejected=true;}
+        check(rejected,"an unmapped key is refused before launch");
+    }
     static void ModernCameraKeyboard(Action<bool,string> check) {
         var bindings=InputMapping.KeyboardDefaults();
         Pad Analog(params int[] keys)=>InputMapping.Keyboard(bindings,keys.Contains,analogMovement:true);

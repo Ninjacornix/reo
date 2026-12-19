@@ -136,7 +136,7 @@ if(REO_BUILD_GPU_GS)
 
         get_filename_component(_stem "${_entry}" NAME)
 
-        if(APPLE)
+        if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
             list(APPEND _reo_gpu_libraries "${REO_PARALLEL_GS_BUILD}/parallel-gs/${_part}/lib${_stem}.a")
         else()
             list(APPEND _reo_gpu_libraries "${REO_PARALLEL_GS_BUILD}/parallel-gs/${_part}/Release/${_stem}.lib")
@@ -411,6 +411,8 @@ set(PS2RECOMP_LIBS
 
 if(APPLE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ReoMacOS.cmake")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ReoLinux.cmake")
 endif()
 
 if(WIN32)
@@ -737,6 +739,14 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
     target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/native_netcode.cpp")
     target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/world_sync.cpp")
     target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/enemy_sync.cpp")
+    # Each defines file-local helpers with the same names (RamBytes, Layout, get, ...): never merge them.
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/native_netcode.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/world_sync.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/enemy_sync.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/snap_iop_transport.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/netcnf_profile.cpp"
+        TARGET_DIRECTORY ${TARGET_NAME} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
     if(REO_BUILD_NATIVE_SJUNI_ADAPTER AND GAME_DEFINE STREQUAL "REO_GAME_FILE1")
         target_sources(${TARGET_NAME} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/../game/native/sjuni/sjuni.cpp"
@@ -911,10 +921,15 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
 
     target_link_libraries(${TARGET_NAME} PRIVATE ${PS2RECOMP_LIBS})
-    if(APPLE)
+    if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_compile_options(${TARGET_NAME} PRIVATE -O2 -ffp-contract=off)
-        target_include_directories(${TARGET_NAME} PRIVATE "${PS2RECOMP_BUILD}/_deps/sse2neon-src")
-        target_compile_definitions(${TARGET_NAME} PRIVATE USE_SSE2NEON)
+        if(APPLE)
+            target_include_directories(${TARGET_NAME} PRIVATE "${PS2RECOMP_BUILD}/_deps/sse2neon-src")
+            target_compile_definitions(${TARGET_NAME} PRIVATE USE_SSE2NEON)
+        else()
+            # Generated guest code uses SSE4.1 intrinsics, as the Windows build does.
+            target_compile_options(${TARGET_NAME} PRIVATE -msse4.1 -Wno-everything)
+        endif()
         target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/netcnf_profile.cpp")
         target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/snap_iop_transport.cpp")
         set_property(SOURCE overrides/reo_hw_bridge.cpp TARGET_DIRECTORY ${TARGET_NAME}
@@ -941,6 +956,10 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
     set_property(SOURCE overrides/reo_vu_specialized.cpp TARGET_DIRECTORY ${TARGET_NAME}
 
         APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
+    # reo_memory_card.h reads source_instruction_access.hpp. On Windows the native PCM option adds
+    # this directory target-wide; other platforms need it on the file itself.
+    set_property(SOURCE overrides/reo_fast_memcard.cpp TARGET_DIRECTORY ${TARGET_NAME}
+        APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
 
     if(REO_BUILD_GPU_GS)
 
@@ -952,7 +971,7 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
             APPEND PROPERTY COMPILE_DEFINITIONS REO_HAVE_PARALLEL_GS=1)
 
-        if(WIN32 OR APPLE)
+        if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
         reo_require_vulkan_shader_tools()
         set(_present_source "${CMAKE_CURRENT_SOURCE_DIR}/../tools/parallel_gs_backend")
@@ -1236,6 +1255,7 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
         $<$<PLATFORM_ID:Windows>:REO_PLATFORM_WINDOWS>
         $<$<PLATFORM_ID:Darwin>:REO_PLATFORM_MACOS>
+        $<$<PLATFORM_ID:Linux>:REO_PLATFORM_LINUX>
 
         ${GAME_DEFINE}
 

@@ -29,6 +29,8 @@ class ResidentXlibPresenter {
     uint64_t submitted_ = 0;
     Vulkan::Program* program_ = nullptr;
     std::unique_ptr<ResidentSmaa> smaa_;
+    // The shared final-pass shader declares the warp depth buffer; with warp off it is never read.
+    Vulkan::BufferHandle depthBuffer_;
     std::vector<Vulkan::ImageHandle> images_;
     std::vector<Vulkan::ImageViewHandle> views_;
     std::vector<Vulkan::Semaphore> presented_;
@@ -38,6 +40,10 @@ class ResidentXlibPresenter {
         // Match the shared final-pass shader ABI. The Windows launcher supplies
         // overlay readings; this reference presenter keeps the overlay off.
         uint32_t fps = 0, frameMs = 0, ups = 0;
+        // Presentation warp (see resident_dxgi_presenter1c.h); mode 0 keeps it off on Linux.
+        float warp[12] = {};
+        float warpParams[4] = {};
+        uint32_t warpInfo[4] = {};
     };
     static uint32_t layoutFlags() {
         const char* aspect = std::getenv("REO_DISPLAY_ASPECT");
@@ -129,15 +135,25 @@ class ResidentXlibPresenter {
         Vulkan::ResourceLayout vs{}, fs{};
         fs.sets[0].sampled_image_mask = fs.sets[0].fp_mask = 1;
         fs.sets[0].meta[0].array_size = 1;
+        fs.sets[0].storage_buffer_mask = 2u; // presentation warp depth (binding 1)
+        fs.sets[0].meta[1].array_size = 1;
         fs.output_mask = 1;
         fs.push_constant_size = sizeof(Parameters);
         program_ = device_.request_program(vertex.data(), vertex.size() * 4, fragment.data(),
                                            fragment.size() * 4, &vs, &fs);
         if (!program_)
             throw std::runtime_error("Linux presentation shader unavailable");
+        Vulkan::BufferCreateInfo depth{};
+        depth.domain = Vulkan::BufferDomain::Device;
+        depth.size = 256;
+        depth.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        depth.misc = Vulkan::BUFFER_MISC_ZERO_INITIALIZE_BIT;
+        depthBuffer_ = device_.create_buffer(depth);
+        if (!depthBuffer_)
+            throw std::runtime_error("Linux presentation depth buffer unavailable");
         const char* aa = std::getenv("REO_POST_AA");
         if (aa && std::strcmp(aa, "smaa") == 0)
-            smaa_ = std::make_unique<ResidentSmaa>(device_, vertex);
+            smaa_ = std::make_unique<ResidentSmaa>(device_, vertex, uint32_t(sizeof(Parameters)));
     }
     ResidentXlibPresenter(const ResidentXlibPresenter&) = delete;
     ~ResidentXlibPresenter() {
@@ -304,10 +320,12 @@ class ResidentXlibPresenter {
         command->set_blend_enable(false);
         const char* aa = std::getenv("REO_POST_AA");
         const bool fxaa = aa && std::strcmp(aa, "fxaa") == 0;
-        if (smaa_)
+        if (smaa_) {
             smaa_->bindBlend(*command);
-        else {
+            command->set_storage_buffer(0, 2, *depthBuffer_);
+        } else {
             command->set_program(program_);
+            command->set_storage_buffer(0, 1, *depthBuffer_);
             command->set_texture(0, 0, source->get_view(),
                                  (linear || fxaa) ? Vulkan::StockSampler::LinearClamp
                                                   : Vulkan::StockSampler::NearestClamp);

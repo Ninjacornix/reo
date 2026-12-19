@@ -42,9 +42,11 @@ struct Request {
     uint32_t lsn, count, dst, end_param, gp;
     PS2Runtime* runtime;
 };
-inline std::mutex mutex;
-inline std::condition_variable wake;
-inline std::deque<Request> queue;
+// Never destroyed: the detached worker may still be waiting on these at process exit, and
+// glibc's condition-variable destructor waits for its waiters (exit would hang on Linux).
+inline std::mutex& mutex = *new std::mutex;
+inline std::condition_variable& wake = *new std::condition_variable;
+inline std::deque<Request>& queue = *new std::deque<Request>;
 inline std::once_flag started;
 inline std::atomic<unsigned> logged{0};
 

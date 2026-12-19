@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("Outbreak.Launcher")]
 [assembly: InternalsVisibleTo("Reo.Launcher.CrossTests")]
+[assembly: InternalsVisibleTo("KeyboardInputCheck")]
 
 namespace Outbreak.Launcher;
 

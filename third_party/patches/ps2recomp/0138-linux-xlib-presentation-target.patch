@@ -1,0 +1,63 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 855b4e3..be993fe 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -309,6 +309,14 @@ install(DIRECTORY include/
+ )
+ 
+ # REO's Metal view bridge is optional; other runtime consumers keep their host path.
++option(PS2X_LINUX_XLIB_PRESENT "Enable REO X11/Vulkan presentation target and Linux input" OFF)
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PS2X_LINUX_XLIB_PRESENT)
++    target_sources(ps2_runtime PRIVATE
++        "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/parallel_gs_backend/linux/presentation_window.cpp"
++        "${CMAKE_CURRENT_SOURCE_DIR}/../../../runtime/input/linux_input.cpp")
++    target_include_directories(ps2_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../runtime/input")
++    target_compile_definitions(ps2_runtime PRIVATE REO_LINUX_XLIB_PRESENT)
++endif()
+ option(PS2X_MACOS_METAL_PRESENT "Enable REO Metal presentation target" OFF)
+ if(APPLE AND PS2X_MACOS_METAL_PRESENT)
+     set(_reo_metal_bridge "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/parallel_gs_backend/macos/metal_layer.mm")
+diff --git a/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp b/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
+index bb17e3f..7db7846 100644
+--- a/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
+@@ -351,6 +351,15 @@ void ps2InstallModalRender(void *, void (*)()) {}
+ void *ps2PresentationWindow(void *nativeWindow, int width, int height) {
+     return reoMetalLayerForWindow(nativeWindow, width, height);
+ }
++#elif defined(__linux__) && defined(REO_LINUX_XLIB_PRESENT)
++void* reoLinuxPresentationWindow(void* glfwWindow, int width, int height);
++void ps2HostSetMouseLook(bool) {}
++bool ps2HostTakeMouseDelta(int *dx, int *dy, int *wheel) { if (dx) *dx = 0; if (dy) *dy = 0; if (wheel) *wheel = 0; return false; }
++unsigned ps2HostMouseButtons() { return 0; }
++void ps2InstallModalRender(void *, void (*)()) {}
++void *ps2PresentationWindow(void *nativeWindow, int width, int height) {
++    return reoLinuxPresentationWindow(nativeWindow, width, height);
++}
+ #else
+ void ps2HostSetMouseLook(bool) {}
+ bool ps2HostTakeMouseDelta(int *dx, int *dy, int *wheel) { if (dx) *dx = 0; if (dy) *dy = 0; if (wheel) *wheel = 0; return false; }
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index a85e861..b708e87 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1374,6 +1374,19 @@ bool PS2Runtime::initialize(const char *title, size_t ramBackingBytes)
+             // Native macOS fullscreen: the window gets its own Space, as other Mac games do.
+             if (full && *full == '1') reoMacNativeFullscreen();
+             else reoMacActivate(GetWindowHandle());
++#elif defined(__linux__)
++            // The launcher passes the window size and fullscreen choice, as on macOS.
++            auto dimension = [](const char* name, int fallback) {
++                const char* value = std::getenv(name);
++                if (!value) return fallback;
++                char* end = nullptr;
++                const long parsed = std::strtol(value, &end, 10);
++                return end != value && !*end && parsed >= 256 && parsed <= 7680 ? int(parsed) : fallback;
++            };
++            InitWindow(dimension("REO_WINDOW_WIDTH", HOST_WINDOW_WIDTH) + (panel ? kDebugPanelWidth : 0),
++                       dimension("REO_WINDOW_HEIGHT", HOST_WINDOW_HEIGHT), title);
++            const char* full = std::getenv("REO_FULLSCREEN");
++            if (full && *full == '1') ToggleBorderlessWindowed();
+ #else
+             InitWindow(HOST_WINDOW_WIDTH + (panel ? kDebugPanelWidth : 0), HOST_WINDOW_HEIGHT, title);
+ #endif

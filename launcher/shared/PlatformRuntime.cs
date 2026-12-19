@@ -15,6 +15,22 @@ internal static class PlatformRuntime {
         [118]=98,[119]=100,[120]=101,[121]=109,[122]=103,[123]=111,
         [186]=41,[187]=24,[188]=43,[189]=27,[190]=47,[191]=44,[192]=50,[219]=33,[220]=42,[221]=30,[222]=39
     };
+    // Windows virtual-key codes (the launcher's binding format) to raylib/GLFW key codes for the Linux build.
+    static readonly Dictionary<int,int> LinuxKeys=BuildLinuxKeys();
+    static Dictionary<int,int> BuildLinuxKeys() {
+        var keys=new Dictionary<int,int>{
+            [0]=0,[8]=259,[9]=258,[13]=257,[16]=340,[17]=341,[18]=342,[27]=256,[32]=32,[33]=266,[34]=267,[35]=269,[36]=268,
+            [37]=263,[38]=265,[39]=262,[40]=264,[45]=260,[46]=261,[106]=332,[107]=334,[109]=333,[110]=330,[111]=331,
+            [160]=340,[161]=344,[162]=341,[163]=345,[164]=342,[165]=346,
+            [186]=59,[187]=61,[188]=44,[189]=45,[190]=46,[191]=47,[192]=96,[219]=91,[220]=92,[221]=93,[222]=39};
+        for(int key='0';key<='9';key++)keys[key]=key;
+        for(int key='A';key<='Z';key++)keys[key]=key;
+        for(int pad=0;pad<10;pad++)keys[96+pad]=320+pad;
+        for(int function=0;function<12;function++)keys[112+function]=290+function;
+        return keys;
+    }
+    internal static int LinuxKey(int virtualKey)=>LinuxKeys.TryGetValue(virtualKey,out var key)?key:
+        throw new IOException($"Key {virtualKey} has no Linux mapping. Choose another key in Controls.");
     internal static int MacKey(int virtualKey)=>MacKeys.TryGetValue(virtualKey,out var key)?key:
         throw new IOException($"Key {virtualKey} has no macOS hardware mapping. Choose another key in Controls.");
     [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]static extern int CGGetOnlineDisplayList(uint capacity,[Out]uint[]? displays,out uint count);
@@ -32,6 +48,7 @@ internal static class PlatformRuntime {
         // The raylib host shows its developer panel (F1) unless told not to; RC1 players never see it.
         start.Environment["REO_DEBUG_PANEL"]="0";
         PublishLive(logs,settings);
+        if(OperatingSystem.IsLinux()){ConfigureLinux(start,settings,controller);return;}
         if(!OperatingSystem.IsMacOS())return;
         if(!DisplayAvailable())throw new IOException("No awake display is available. Wake the display and launch the game again.");
         var record=PlatformPaths.NativeRecord(root);
@@ -48,6 +65,22 @@ internal static class PlatformRuntime {
         start.Environment["REO_MACOS_RUMBLE"]=settings.RumbleEnabled?"1":"0";
         start.Environment["REO_MACOS_INPUT_DEVICE"]=controller.SelectedDevice.Kind=="keyboard"?"keyboard":controller.SelectedDevice.Id.StartsWith("xbox:")?controller.SelectedDevice.Id[5..]:"auto";
         start.Environment["REO_MACOS_PAD_MAPPING"]=string.Join(',',Ps2.Select(name=>{
+            int code=profile.Buttons.GetValueOrDefault(name,InputMapping.PadDefaults()[name]);
+            string? source=InputMapping.Actions.FirstOrDefault(a=>a.Code==code).Id;
+            int index=Array.IndexOf(Ps2,source);return index<0?16:index;
+        }));
+    }
+    static void ConfigureLinux(ProcessStartInfo start,Settings settings,Controller controller) {
+        start.Environment["REO_LINUX_KEYS"]=string.Join(',',Ps2.Select(name=>LinuxKey(settings.Keyboard[name])));
+        start.Environment["REO_LINUX_CAMERA_KEYS"]=string.Join(',',InputMapping.Camera.Select(a=>LinuxKey(settings.Keyboard[a.Id])));
+        var profile=controller.SelectedDevice.Kind=="playstation"?settings.PlayStation:settings.Xbox;
+        start.Environment["REO_LINUX_DEADZONE"]=profile.DeadZone.ToString();
+        start.Environment["REO_LINUX_SWAP_STICKS"]=profile.SwapSticks?"1":"0";
+        start.Environment["REO_LINUX_INVERT_RIGHT_Y"]=profile.InvertRightY?"1":"0";
+        // SDL slots (launcher) and GLFW joystick ids (game) are numbered independently; pick a pad by
+        // keyboard-only versus automatic, not by slot.
+        start.Environment["REO_LINUX_INPUT_DEVICE"]=controller.SelectedDevice.Kind=="keyboard"?"keyboard":"auto";
+        start.Environment["REO_LINUX_PAD_MAPPING"]=string.Join(',',Ps2.Select(name=>{
             int code=profile.Buttons.GetValueOrDefault(name,InputMapping.PadDefaults()[name]);
             string? source=InputMapping.Actions.FirstOrDefault(a=>a.Code==code).Id;
             int index=Array.IndexOf(Ps2,source);return index<0?16:index;

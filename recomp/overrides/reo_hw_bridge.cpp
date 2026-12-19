@@ -39,6 +39,8 @@
 #include "reo_hw_bridge.h"
 #ifdef __APPLE__
 #include "../../runtime/input/macos_input.h"
+#elif defined(__linux__)
+#include "../../runtime/input/linux_input.h"
 #endif
 #include "runtime/core/host_file.h"
 #include "runtime/assets/overlay.h"
@@ -2847,6 +2849,8 @@ void reoPad2RumbleFrame() {
     XInputSetState(0,&vibration);
 #elif defined(__APPLE__)
     reo::macos_input::rumble(g_pad2.motors.load(std::memory_order_relaxed));
+#elif defined(__linux__)
+    reo::linux_input::rumble(g_pad2.motors.load(std::memory_order_relaxed));
 #endif
 }
 void reoPad2Stop() {
