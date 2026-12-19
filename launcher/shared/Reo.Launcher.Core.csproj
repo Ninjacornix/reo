@@ -47,6 +47,7 @@
     <Compile Include="../HostNetworking.cs" Link="Shared/HostNetworking.cs" />
     <Compile Include="../BuildPathLinks.cs" Link="Shared/BuildPathLinks.cs" />
     <Compile Include="../LocalGameBuild.cs" Link="Shared/LocalGameBuild.cs" />
+    <Compile Include="../LinuxGameBuild.cs" Link="Shared/LinuxGameBuild.cs" />
     <Compile Include="../PortableCompilerSetup.cs" Link="Shared/PortableCompilerSetup.cs" />
     <Compile Include="../ServerPythonSetup.cs" Link="Shared/ServerPythonSetup.cs" />
     <Compile Include="../BuildResources.cs" Link="Shared/BuildResources.cs" />

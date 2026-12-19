@@ -99,7 +99,7 @@ public partial class MainWindow {
         RefreshGameUi();
         UpdateSaves();
     }
-    void RefreshGameUi() {
+    internal void RefreshGameUi() {
         RefreshDeveloperUi();
         RefreshGameFont();
         ExePath.Text = settings.GetExe();
@@ -134,7 +134,7 @@ public partial class MainWindow {
                 !Playable(id) ? "Coming later"
                 : selected && game.Running ? "Running"
                 : !(LocalBuildKit ? LocalGameBuild.Available(root, id)
-                                  : File.Exists(settings.GetExe(id)))
+                                  : File.Exists(settings.GetExe(id)) || LinuxGameBuild.Available(root, id))
                     ? (AppLayout.Packaged(root) ? "Game setup files missing" : "No developer build")
                 : !File.Exists(settings.GetGameSource(id)) ? "Choose your game source"
                 : DiscImport.Ready(settings, id) && File.Exists(settings.GetExe(id)) ? "Ready to play"

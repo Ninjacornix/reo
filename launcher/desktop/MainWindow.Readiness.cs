@@ -32,7 +32,8 @@ public partial class MainWindow {
     string[] graphicsCards = Array.Empty<string>();
     void RefreshReadyCheck() {
         bool packaged = AppLayout.Packaged(root);
-        bool kit = LocalBuildKit ? LocalGameBuild.Available(root, settings.Game.Id) : File.Exists(settings.GetExe());
+        bool kit = LocalBuildKit ? LocalGameBuild.Available(root, settings.Game.Id)
+                   : File.Exists(settings.GetExe()) || LinuxGameBuild.Available(root, settings.Game.Id);
         bool built = File.Exists(settings.GetExe());
         bool vulkan = VulkanInstalled();
         long free = FreeSpace();
@@ -105,8 +106,11 @@ public partial class MainWindow {
             : !known.Ok ? ("This game source can't be used", known.Message, NextAction.ChooseIso)
             : !DiscImport.Ready(settings, edition) || !built
                 ? ("Build the game",
-                   "One-time setup: imports your disc and compiles the game. It downloads build tools " +
-                       "(about 173 MB) and can take a while." +
+                   (LinuxGameBuild.Available(root, edition)
+                       ? "One-time setup: imports your disc and compiles the game with the Linux build tools " +
+                         "(clang, cmake, ninja, glslang). It can take a while."
+                       : "One-time setup: imports your disc and compiles the game. It downloads build tools " +
+                         "(about 173 MB) and can take a while.") +
                        (roomy ? "" : " Free up disk space first: about 10 GB is needed."),
                    NextAction.Build)
                 : ready;
@@ -130,7 +134,8 @@ public partial class MainWindow {
         // Ready/setup switches therefore never insert/remove space above cases.
         string other = settings.Game.Id == "file1" ? "file2" : "file1";
         bool otherBuilt = File.Exists(settings.GetExe(other));
-        bool otherKit = LocalBuildKit ? LocalGameBuild.Available(root, other) : otherBuilt;
+        bool otherKit = LocalBuildKit ? LocalGameBuild.Available(root, other)
+                        : otherBuilt || LinuxGameBuild.Available(root, other);
         long otherFree = FreeSpace();
         var otherState = NextStepFor(other, packaged, otherKit, otherBuilt, vulkan,
             otherBuilt || otherFree < 0 || otherFree >= SetupSpace);

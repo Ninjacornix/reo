@@ -210,6 +210,35 @@ internal static class HeadlessChecks {
         while(!play.IsCompleted){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}
         Check(play.IsCompletedSuccessfully&&window.Status.Text!.StartsWith("Set up Outbreak: File #2")&&
               window.WindowState!=WindowState.Minimized&&!window.game.Running,"--play without game files did not explain the missing setup: "+window.Status.Text);
+        // Linux checkouts compile File #1 from the player's ISO (tools/linux/build.py), so a missing
+        // game build means "choose your ISO, then Build game", never "No game build found".
+        string root=PlatformPaths.FindRoot(AppContext.BaseDirectory);
+        if(LinuxGameBuild.Available(root,"file1")) {
+            window.settings.SelectedGame="file1";
+            window.settings.Exe=Path.Combine(Path.GetFullPath(output),"not-built","reo_recomp");
+            window.settings.Iso="";
+            window.ShowPage("Play");window.RefreshGameUi();Dispatcher.UIThread.RunJobs();
+            Check(Control<TextBlock>("NextStepTitle").Text!="No game build found",
+                  "Linux checkout without a game build must offer the ISO build, not 'No game build found'.");
+            // Opt-in end to end: choose a real disc, see Build game, press it and wait for the game.
+            if(Environment.GetEnvironmentVariable("REO_CHECK_ISO_FILE1") is {Length:>0} iso&&File.Exists(iso)) {
+                window.settings.Iso=iso;window.RefreshGameUi();
+                var button=Control<Button>("NextStepButton");
+                var wait=Stopwatch.StartNew();
+                while(wait.Elapsed.TotalSeconds<120&&button.Content as string!="Build game"){Dispatcher.UIThread.RunJobs();Thread.Sleep(50);window.RefreshGameUi();}
+                Check(button.IsVisible&&button.Content as string=="Build game"&&Control<TextBlock>("NextStepTitle").Text=="Build the game",
+                      "Choosing a valid ISO did not offer Build game: "+Control<TextBlock>("NextStepTitle").Text);
+                Console.WriteLine("[linux-build-check] Build game offered; building...");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                wait.Restart();
+                while(wait.Elapsed.TotalMinutes<60&&(window.Launching||!File.Exists(window.settings.GetExe()))&&!window.Status.Text!.StartsWith("Could not")){Dispatcher.UIThread.RunJobs();Thread.Sleep(50);}
+                window.RefreshGameUi();Dispatcher.UIThread.RunJobs();
+                Check(File.Exists(window.settings.GetExe())&&!window.Launching,"The Build game button did not produce a game: "+window.Status.Text);
+                Check(!Control<Border>("NextStep").IsVisible||Control<TextBlock>("NextStepTitle").Text!="Build the game",
+                      "After building, the Play tab still asks to build: "+Control<TextBlock>("NextStepTitle").Text);
+                Console.WriteLine("[linux-build-check] built "+window.settings.GetExe()+" — "+window.Status.Text);
+            }
+        }
         window.Close();
         File.WriteAllText(Path.Combine(output,"report.json"),JsonSerializer.Serialize(new{passed=true,pages=12,checks,mediaChecked}));
         return 0;

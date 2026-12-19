@@ -222,7 +222,9 @@ public partial class MainWindow {
                 ? "This package is missing setup files for " + settings.Game.Name + "."
             : DiscImport.Ready(settings) ? "Game data imported."
             : File.Exists(settings.GetGameSource())
-                ? (settings.UsesGamePak() ? "Import prepares verified game files from the PAK and builds the game once. It needs extra disk space for the game-data cache." : "Import copies the disc and builds the game once. It downloads build tools (about 173 MB) and can take a while.")
+                ? (settings.UsesGamePak() ? "Import prepares verified game files from the PAK and builds the game once. It needs extra disk space for the game-data cache."
+                   : LinuxGameBuild.Available(root, settings.Game.Id) && !File.Exists(settings.GetExe()) ? "Import copies the disc and compiles the game once with tools/linux/build.py. It can take a while."
+                   : "Import copies the disc and builds the game once. It downloads build tools (about 173 MB) and can take a while.")
                 : (settings.UsesGamePak() ? "Choose PAK to start setup." : "Choose ISO to start setup. " + DiscValidation.RequiredFor(settings.Game.Id));
     }
     async void UseExistingBuild(object? sender, RoutedEventArgs e) {
@@ -274,8 +276,9 @@ public partial class MainWindow {
     async Task ImportSelectedDisc() {
         if (updating || game.Running || launching || backingUp)
             return;
+        bool linuxBuild = !LocalBuildKit && LinuxGameBuild.Available(root, settings.Game.Id);
         if (LocalBuildKit ? !LocalGameBuild.Available(root, settings.Game.Id)
-                          : !File.Exists(settings.GetExe())) {
+                          : !File.Exists(settings.GetExe()) && !linuxBuild) {
             Status.Text = "This installation is missing its compatible local build kit.";
             return;
         }
@@ -289,6 +292,8 @@ public partial class MainWindow {
             PrepareImportedBackgroundVideos();
             if (LocalBuildKit)
                 await LocalGameBuild.Ensure(root, imported, progress, importCancellation!.Token, game: settings.Game.Id);
+            else if (linuxBuild && !File.Exists(settings.GetExe()))
+                settings.SetFile("exe", await LinuxGameBuild.Build(root, settings.GetGameSource(), progress, importCancellation!.Token));
             settings.Save();
             OriginalAssetExport? originalAssets = null;
             if (!settings.UsesGamePak() && settings.WantsOriginalAssetPaks()) {

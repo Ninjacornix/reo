@@ -15,6 +15,7 @@ public partial class MainWindow : Window {
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     readonly string[] args;
     bool initialized, launching, previousRunning, backingUp, graphicsPreparing;
+    internal bool Launching => launching; // headless checks wait for setup to finish
     // --play [file1|file2]: a shortcut (e.g. a Steam non-Steam game) starts the game
     // directly with the saved settings; the launcher stays minimized for input
     // and closes when the game exits cleanly.
