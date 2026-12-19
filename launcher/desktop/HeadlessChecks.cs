@@ -237,6 +237,19 @@ internal static class HeadlessChecks {
                 Check(!Control<Border>("NextStep").IsVisible||Control<TextBlock>("NextStepTitle").Text!="Build the game",
                       "After building, the Play tab still asks to build: "+Control<TextBlock>("NextStepTitle").Text);
                 Console.WriteLine("[linux-build-check] built "+window.settings.GetExe()+" — "+window.Status.Text);
+                // A built game can be compiled again from Setup (after an update or a bad build).
+                var rebuild=Control<Button>("RebuildGameButton");
+                Check(rebuild.IsVisible&&rebuild.IsEnabled,"Rebuild game is not offered once the Linux game is built.");
+                if(Environment.GetEnvironmentVariable("REO_CHECK_REBUILD")=="1") {
+                    Console.WriteLine("[linux-build-check] Rebuild game pressed; rebuilding...");
+                    rebuild.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    wait.Restart();
+                    while(wait.Elapsed.TotalSeconds<2&&!window.Launching){Dispatcher.UIThread.RunJobs();Thread.Sleep(20);}
+                    while(wait.Elapsed.TotalMinutes<60&&window.Launching){Dispatcher.UIThread.RunJobs();Thread.Sleep(50);}
+                    Check(window.Status.Text=="Game rebuilt. Ready to play."&&File.Exists(window.settings.GetExe()),
+                          "Rebuild game did not finish: "+window.Status.Text);
+                    Console.WriteLine("[linux-build-check] "+window.Status.Text);
+                }
             }
         }
         window.Close();

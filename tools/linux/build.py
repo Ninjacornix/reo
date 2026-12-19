@@ -3,8 +3,9 @@
 
 Mirrors tools/macos/build.py: the same pinned dependencies, runtime patches and
 local game generation, with Linux choices for presentation (Vulkan through an
-X11 surface, which also runs under XWayland), input (raylib/GLFW keyboard and
-gamepads) and compilers (clang). Disc-derived code stays in git-ignored locations
+X11 surface, which also runs under XWayland), input (raylib/GLFW keyboard, SDL2
+game controllers) and compilers (clang). The modern camera links a Release build
+of game/native. Disc-derived code stays in git-ignored locations
 (build-linux/ and the recomp/config/output* links).
 """
 
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -21,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools/local_build"), str(ROOT / "tools/macos")]
 # Pinned revisions and the patch/receipt logic are shared with the macOS developer build.
 from build import (ELFIO_PIN, GS_PIN, PS2_PIN, TOML11_PIN,  # noqa: E402
-                   prepare, run, sha)
+                   prepare, run, sha, source_state)
 from generate_game import generate  # noqa: E402
 from generate_queue_control import generate as generate_queue  # noqa: E402
 from import_iso import import_iso  # noqa: E402
@@ -30,24 +32,71 @@ from source_recipes import apply_plan  # noqa: E402
 
 GRANITE_PIN = "16e7395f6a4858c1783dbf6f521f90b9d5f82ac5"
 TOOLS = ("git", "cmake", "ninja", "clang", "clang++", "glslangValidator", "spirv-val")
+# game/native libraries behind the modern camera (recomp/overrides/native_camera and
+# native_gameplay adapters); their dependencies build with them.
+NATIVE_CAMERA_TARGETS = ("reo_native_gameplay_scenario", "reo_native_gameplay_world",
+                         "reo_native_gameplay_actors")
 
 
 def compilers():
     return {"CC": shutil.which("clang"), "CXX": shutil.which("clang++")}
 
 
+APPLIED = "reo-linux-applied-patches"
+
+
+def prepare_patched(path, url, pin, patch_directory):
+    """prepare(), and after the patch series changed (a pull), undo the series recorded
+    when it was applied here and apply the current one. Local edits to the dependency
+    still stop the build: undoing needs the tree exactly as the recorded series left it."""
+    patches = sorted(patch_directory.glob("*.patch"))
+    identity = sha(b"".join(p.name.encode() + p.read_bytes() for p in patches))
+    if (path / ".git").exists():
+        git_directory = Path(subprocess.check_output(
+            ["git", "rev-parse", "--absolute-git-dir"], cwd=path).decode().strip())
+        receipt, recorded = git_directory / "reo-macos-patches.json", git_directory / APPLIED
+        saved = json.loads(receipt.read_text()) if receipt.exists() else None
+        if saved and saved["patches"] != identity:
+            applied = sorted(recorded.glob("*.patch")) if recorded.is_dir() else []
+            if not applied or saved["source"] != source_state(path, applied):
+                raise RuntimeError(f"Patches for {path} changed and its sources differ from the series "
+                                   "applied earlier; preserve local edits, then clean that checkout")
+            print(f"Patch series changed: re-applying to {path}", flush=True)
+            for patch in reversed(applied):
+                payload = patch.read_bytes().replace(b"\r\n", b"\n")
+                run("git", "apply", "-R", "--check", "-", cwd=path, input=payload)
+                run("git", "apply", "-R", "-", cwd=path, input=payload)
+            if subprocess.run(["git", "diff", "--quiet"], cwd=path).returncode:
+                raise RuntimeError(f"{path} is not clean after undoing the earlier patch series")
+            for patch in patches:
+                payload = patch.read_bytes().replace(b"\r\n", b"\n")
+                run("git", "apply", "--check", "-", cwd=path, input=payload)
+                run("git", "apply", "-", cwd=path, input=payload)
+            receipt.write_text(json.dumps({"patches": identity, "source": source_state(path, patches)}, indent=2))
+    prepare(path, url, pin, patch_directory)
+    git_directory = Path(subprocess.check_output(
+        ["git", "rev-parse", "--absolute-git-dir"], cwd=path).decode().strip())
+    recorded = git_directory / APPLIED
+    if sorted(p.name for p in recorded.glob("*.patch")) != [p.name for p in patches] or any(
+            (recorded / p.name).read_bytes() != p.read_bytes() for p in patches):
+        shutil.rmtree(recorded, ignore_errors=True)
+        recorded.mkdir()
+        for patch in patches:
+            shutil.copyfile(patch, recorded / patch.name)
+
+
 def prepare_dependencies(build):
     ps2 = ROOT / "third_party/PS2Recomp"
     gs = build / "parallel-gs-source"
     elfio = build / "elfio-source"
-    prepare(ps2, "https://github.com/sp00nznet/PS2Recomp.git", PS2_PIN,
-            ROOT / "third_party/patches/ps2recomp")
-    prepare(gs, "https://github.com/Arntzen-Software/parallel-gs.git", GS_PIN,
-            ROOT / "third_party/patches/parallel-gs")
+    prepare_patched(ps2, "https://github.com/sp00nznet/PS2Recomp.git", PS2_PIN,
+                    ROOT / "third_party/patches/ps2recomp")
+    prepare_patched(gs, "https://github.com/Arntzen-Software/parallel-gs.git", GS_PIN,
+                    ROOT / "third_party/patches/parallel-gs")
     run("git", "submodule", "update", "--init", "Granite", cwd=gs)
     granite = gs / "Granite"
-    prepare(granite, "https://github.com/Themaister/Granite.git", GRANITE_PIN,
-            ROOT / "third_party/patches/granite")
+    prepare_patched(granite, "https://github.com/Themaister/Granite.git", GRANITE_PIN,
+                    ROOT / "third_party/patches/granite")
     run("git", "submodule", "update", "--init", "third_party/khronos/vulkan-headers",
         "third_party/volk", "third_party/rapidjson", "third_party/stb/stb", cwd=granite)
     prepare(elfio, "https://github.com/serge1/ELFIO.git", ELFIO_PIN)
@@ -151,7 +200,12 @@ def build_file1(args, build, ps2, gs, elfio, toml11):
     whole = vu / "whole-registered"
     if not whole.exists():
         run(sys.executable, ROOT / "tools/vu_whole_aot/generate.py", "--collection", vu, "--out", whole)
+    native = build / "native"
+    run("cmake", "-S", ROOT / "game/native", "-B", native, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF", env=env)
+    run("cmake", "--build", native, "--target", *NATIVE_CAMERA_TARGETS, "--parallel", args.jobs)
     run("cmake", "-S", ROOT, "-B", build / "game", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+        f"-DREO_LINUX_NATIVE_DIR={native}",
         f"-DPS2RECOMP_BUILD={build / 'ps2recomp'}", f"-DREO_RECOMP_CONFIG_ROOT={generated}",
         "-DREO_BUILD_GPU_GS=ON", f"-DREO_PARALLEL_GS_SOURCE={gs}",
         f"-DREO_PARALLEL_GS_BUILD={build / 'graphics'}", "-DREO_RECOMP_PCH=ON",

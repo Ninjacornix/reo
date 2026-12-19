@@ -54,6 +54,13 @@ internal static class KeyboardInputTests {
         check(PlatformRuntime.LinuxKey(0)==0&&PlatformRuntime.LinuxKey(112)==290&&PlatformRuntime.LinuxKey(105)==329,"Linux unbound, F1 and keypad keys translate");
         bool rejected=false;try{PlatformRuntime.LinuxKey(255);}catch(IOException){rejected=true;}
         check(rejected,"an unmapped key is refused before launch");
+        // A Keyboard selection must not shut out a connected controller (the game reads both).
+        var settings=new Settings{InputDeviceId="keyboard",RumbleEnabled=false};
+        var controller=new Controller(_=>null);controller.Configure(settings);
+        var start=new System.Diagnostics.ProcessStartInfo();
+        PlatformRuntime.ConfigureLinux(start,settings,controller);
+        check(start.Environment["REO_LINUX_INPUT_DEVICE"]=="auto","Linux keyboard selection still reads controllers");
+        check(start.Environment["REO_LINUX_RUMBLE"]=="0","Linux game follows the launcher's rumble switch");
     }
     static void ModernCameraKeyboard(Action<bool,string> check) {
         var bindings=InputMapping.KeyboardDefaults();

@@ -1,7 +1,11 @@
-// Linux keyboard and gamepad input through raylib (GLFW), for the native Linux
-// build. Structure and configuration mirror macos_input.mm.
+// Linux keyboard input through raylib (GLFW) and gamepads through SDL2's game
+// controller database (GLFW has no mapping for many pads, e.g. newer Xbox Elite 2
+// firmware, and no rumble), for the native Linux build. SDL slots are opened in the
+// same order as the launcher's (launcher/desktop/Platform/controllers_sdl.cpp), so
+// "xbox:N" in the launcher is slot N here. Structure mirrors macos_input.mm.
 #include "linux_input.h"
 #include "raylib.h"
+#include <SDL2/SDL.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -26,9 +30,9 @@ struct Configuration {
                             KEY_THREE, KEY_FOUR, KEY_ONE, KEY_TWO, KEY_R, KEY_E, KEY_SPACE, KEY_Q};
     std::array<int, 16> mapping{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
     std::array<int, 4> camera{KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT};
-    bool swapSticks = false, invertRightY = false;
+    bool swapSticks = false, invertRightY = false, rumble = true;
     float deadzone = .15f;
-    int device = -1; // -1 auto, -2 keyboard, otherwise controller index.
+    int device = -1; // -1 auto, -2 keyboard only, otherwise SDL controller slot.
     Configuration() {
         auto parse = [](const char* name, auto& result, int maximum) {
             const char* value = std::getenv(name);
@@ -49,6 +53,7 @@ struct Configuration {
         parse("REO_LINUX_PAD_MAPPING", mapping, 16);
         if (const char* value = std::getenv("REO_LINUX_SWAP_STICKS")) swapSticks = *value == '1';
         if (const char* value = std::getenv("REO_LINUX_INVERT_RIGHT_Y")) invertRightY = *value == '1';
+        if (const char* value = std::getenv("REO_LINUX_RUMBLE")) rumble = *value != '0';
         if (const char* value = std::getenv("REO_LINUX_DEADZONE"))
             deadzone = std::clamp(std::atoi(value), 0, 30) / 100.0f;
         if (const char* value = std::getenv("REO_LINUX_INPUT_DEVICE")) {
@@ -87,18 +92,63 @@ uint8_t axis(float value) {
     return static_cast<uint8_t>(std::clamp(std::lround(128.0f + value * (value < 0 ? 128.0f : 127.0f)), 0l, 255l));
 }
 
-// raylib reports triggers from -1 (released) to 1 (fully pressed).
-float trigger(int gamepad, int axisIndex) {
-    return std::clamp((GetGamepadAxisMovement(gamepad, axisIndex) + 1.0f) * 0.5f, 0.0f, 1.0f);
+float stick(SDL_GameController* pad, SDL_GameControllerAxis which) {
+    return std::clamp(SDL_GameControllerGetAxis(pad, which) / 32767.0f, -1.0f, 1.0f);
+}
+
+float trigger(SDL_GameController* pad, SDL_GameControllerAxis which) {
+    return std::clamp(SDL_GameControllerGetAxis(pad, which) / 32767.0f, 0.0f, 1.0f);
+}
+
+// Mouse look for native camera mods (0132): requested from the game thread, captured on
+// the window thread. Same rules as Windows (Win32ModalRender.cpp): windowed, capture starts
+// after a click in the window (that click is not passed on); fullscreen captures on focus;
+// C frees the cursor; losing focus releases it.
+std::atomic<bool> mouseLookWanted{false}, mouseCaptured{false};
+std::atomic<int> mouseDx{0}, mouseDy{0}, mouseWheel{0};
+std::atomic<unsigned> mouseButtons{0};
+
+// Window thread only (capture()).
+bool mouseClickedIn = false, mouseFree = false, swallowClick = false, discardDelta = false;
+std::array<SDL_GameController*, 4> slots{};
+uint32_t appliedMotors = 0, appliedAt = 0;
+
+bool openControllers() {
+    static const bool ready = [] {
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0) return true;
+        std::fprintf(stderr, "[INPUT-LINUX] SDL game controllers unavailable: %s\n", SDL_GetError());
+        return false;
+    }();
+    if (!ready) return false;
+    SDL_GameControllerUpdate();
+    for (auto& pad : slots)
+        if (pad && !SDL_GameControllerGetAttached(pad)) { SDL_GameControllerClose(pad); pad = nullptr; }
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        if (!SDL_IsGameController(i)) continue;
+        const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
+        bool open = false;
+        for (auto* pad : slots)
+            if (pad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == id) open = true;
+        if (open) continue;
+        for (auto& pad : slots)
+            if (!pad) {
+                if ((pad = SDL_GameControllerOpen(i)))
+                    std::fprintf(stderr, "[INPUT-LINUX] controller connected: %s\n", SDL_GameControllerName(pad));
+                break;
+            }
+    }
+    return true;
 }
 }
 
 void capture() {
     const bool active = IsWindowFocused();
+    const bool sdl = openControllers();
     {
         static int lastCount = -1, lastActive = -1;
         int count = 0;
-        for (int i = 0; i < 4; ++i) count += IsGamepadAvailable(i) ? 1 : 0;
+        for (auto* pad : slots) count += pad ? 1 : 0;
         if (count != lastCount || int(active) != lastActive) {
             std::fprintf(stderr, "[INPUT-LINUX] controllers=%d active=%d device=%d\n", count, int(active), config().device);
             lastCount = count;
@@ -107,35 +157,86 @@ void capture() {
     }
     std::array<DualShock2State, 2> pads;
     for (auto& pad : pads) pad.reset();
-    if (active && config().device != -2) {
+    if (sdl && active && config().device != -2) {
         unsigned port = 0;
-        for (int gamepad = 0; gamepad < 4 && port < pads.size(); ++gamepad) {
-            if (!IsGamepadAvailable(gamepad)) continue;
-            if (config().device >= 0 && gamepad != config().device) continue;
+        for (int slot = 0; slot < int(slots.size()) && port < pads.size(); ++slot) {
+            SDL_GameController* source = slots[slot];
+            if (!source) continue;
+            if (config().device >= 0 && slot != config().device) continue;
             auto& pad = pads[port++];
-            auto down = [&](int b) { return IsGamepadButtonDown(gamepad, b); };
-            button(pad, PS2_UP, down(GAMEPAD_BUTTON_LEFT_FACE_UP), 2);
-            button(pad, PS2_DOWN, down(GAMEPAD_BUTTON_LEFT_FACE_DOWN), 3);
-            button(pad, PS2_LEFT, down(GAMEPAD_BUTTON_LEFT_FACE_LEFT), 1);
-            button(pad, PS2_RIGHT, down(GAMEPAD_BUTTON_LEFT_FACE_RIGHT), 0);
-            button(pad, PS2_CROSS, down(GAMEPAD_BUTTON_RIGHT_FACE_DOWN), 6);
-            button(pad, PS2_CIRCLE, down(GAMEPAD_BUTTON_RIGHT_FACE_RIGHT), 5);
-            button(pad, PS2_SQUARE, down(GAMEPAD_BUTTON_RIGHT_FACE_LEFT), 7);
-            button(pad, PS2_TRIANGLE, down(GAMEPAD_BUTTON_RIGHT_FACE_UP), 4);
-            button(pad, PS2_L1, down(GAMEPAD_BUTTON_LEFT_TRIGGER_1), 8);
-            button(pad, PS2_R1, down(GAMEPAD_BUTTON_RIGHT_TRIGGER_1), 9);
-            const float l2 = trigger(gamepad, GAMEPAD_AXIS_LEFT_TRIGGER);
-            const float r2 = trigger(gamepad, GAMEPAD_AXIS_RIGHT_TRIGGER);
-            button(pad, PS2_L2, l2 > 0.12f || down(GAMEPAD_BUTTON_LEFT_TRIGGER_2), 10, std::max(l2, 0.12f));
-            button(pad, PS2_R2, r2 > 0.12f || down(GAMEPAD_BUTTON_RIGHT_TRIGGER_2), 11, std::max(r2, 0.12f));
-            button(pad, PS2_START, down(GAMEPAD_BUTTON_MIDDLE_RIGHT));
-            button(pad, PS2_SELECT, down(GAMEPAD_BUTTON_MIDDLE_LEFT));
-            button(pad, PS2_L3, down(GAMEPAD_BUTTON_LEFT_THUMB));
-            button(pad, PS2_R3, down(GAMEPAD_BUTTON_RIGHT_THUMB));
-            pad.left_x = axis(GetGamepadAxisMovement(gamepad, GAMEPAD_AXIS_LEFT_X));
-            pad.left_y = axis(GetGamepadAxisMovement(gamepad, GAMEPAD_AXIS_LEFT_Y));
-            pad.right_x = axis(GetGamepadAxisMovement(gamepad, GAMEPAD_AXIS_RIGHT_X));
-            pad.right_y = axis(GetGamepadAxisMovement(gamepad, GAMEPAD_AXIS_RIGHT_Y));
+            auto down = [&](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(source, b) != 0; };
+            button(pad, PS2_UP, down(SDL_CONTROLLER_BUTTON_DPAD_UP), 2);
+            button(pad, PS2_DOWN, down(SDL_CONTROLLER_BUTTON_DPAD_DOWN), 3);
+            button(pad, PS2_LEFT, down(SDL_CONTROLLER_BUTTON_DPAD_LEFT), 1);
+            button(pad, PS2_RIGHT, down(SDL_CONTROLLER_BUTTON_DPAD_RIGHT), 0);
+            button(pad, PS2_CROSS, down(SDL_CONTROLLER_BUTTON_A), 6);
+            button(pad, PS2_CIRCLE, down(SDL_CONTROLLER_BUTTON_B), 5);
+            button(pad, PS2_SQUARE, down(SDL_CONTROLLER_BUTTON_X), 7);
+            button(pad, PS2_TRIANGLE, down(SDL_CONTROLLER_BUTTON_Y), 4);
+            button(pad, PS2_L1, down(SDL_CONTROLLER_BUTTON_LEFTSHOULDER), 8);
+            button(pad, PS2_R1, down(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER), 9);
+            const float l2 = trigger(source, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
+            const float r2 = trigger(source, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+            button(pad, PS2_L2, l2 > 0.12f, 10, l2);
+            button(pad, PS2_R2, r2 > 0.12f, 11, r2);
+            button(pad, PS2_START, down(SDL_CONTROLLER_BUTTON_START));
+            button(pad, PS2_SELECT, down(SDL_CONTROLLER_BUTTON_BACK));
+            button(pad, PS2_L3, down(SDL_CONTROLLER_BUTTON_LEFTSTICK));
+            button(pad, PS2_R3, down(SDL_CONTROLLER_BUTTON_RIGHTSTICK));
+            pad.left_x = axis(stick(source, SDL_CONTROLLER_AXIS_LEFTX));
+            pad.left_y = axis(stick(source, SDL_CONTROLLER_AXIS_LEFTY));
+            pad.right_x = axis(stick(source, SDL_CONTROLLER_AXIS_RIGHTX));
+            pad.right_y = axis(stick(source, SDL_CONTROLLER_AXIS_RIGHTY));
+        }
+        // Rumble: low word drives the large (left) motor, high word the small one, as XInput.
+        const uint32_t wanted = config().rumble ? motors.load(std::memory_order_relaxed) : 0;
+        // SDL ends a rumble after its duration, so a steady one is renewed twice a second.
+        const uint32_t now = SDL_GetTicks();
+        if (wanted != appliedMotors || (wanted && now - appliedAt >= 500)) {
+            for (int slot = 0; slot < int(slots.size()); ++slot)
+                if (slots[slot] && (config().device < 0 || slot == config().device))
+                    SDL_GameControllerRumble(slots[slot], uint16_t(wanted), uint16_t(wanted >> 16), wanted ? 1000 : 0);
+            appliedMotors = wanted;
+            appliedAt = now;
+        }
+    }
+    {
+        const bool wanted = mouseLookWanted.load(std::memory_order_relaxed);
+        const bool captured = mouseCaptured.load(std::memory_order_relaxed);
+        if (!active) mouseClickedIn = false;
+        if (wanted && active && !captured && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            mouseFree = false;
+            mouseClickedIn = swallowClick = true;
+        }
+        if (wanted && active && IsKeyReleased(KEY_C)) {
+            mouseFree = !mouseFree;
+            if (mouseFree) mouseClickedIn = false;
+        }
+        const bool fullscreen = IsWindowFullscreen() || IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+        const bool capture = wanted && active && !mouseFree && (fullscreen || mouseClickedIn);
+        if (capture != captured) {
+            if (capture) {
+                DisableCursor();
+                mouseDx.store(0); mouseDy.store(0); mouseWheel.store(0);
+                discardDelta = true;  // the first delta includes the jump to the window centre
+            } else {
+                EnableCursor();
+                mouseButtons.store(0);
+            }
+            mouseCaptured.store(capture);
+        }
+        if (capture) {
+            const Vector2 delta = GetMouseDelta();
+            if (!discardDelta) {
+                mouseDx.fetch_add(int(std::lround(delta.x)));
+                mouseDy.fetch_add(int(std::lround(delta.y)));
+            }
+            discardDelta = false;
+            mouseWheel.fetch_add(int(std::lround(GetMouseWheelMove() * 120.0f)));  // Windows wheel units
+            if (swallowClick && !IsMouseButtonDown(MOUSE_BUTTON_LEFT)) swallowClick = false;
+            mouseButtons.store((IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !swallowClick ? 1u : 0u) |
+                               (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) ? 2u : 0u) |
+                               (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) ? 4u : 0u));
         }
     }
     DualShock2State keyPad;
@@ -158,7 +259,7 @@ void capture() {
     focused = active;
 }
 
-// raylib's GLFW backend has no rumble output; the value is kept for a later backend.
+// Applied to the controllers by capture() on the window thread.
 void rumble(uint32_t value) { motors.store(value, std::memory_order_relaxed); }
 
 DualShock2State read(int port, bool includeKeyboard) {
@@ -177,3 +278,14 @@ DualShock2State read(int port, bool includeKeyboard) {
     return result;
 }
 }
+
+// Mouse look API for the runtime (patch 0138 forwards ps2HostSetMouseLook and friends).
+void reoLinuxSetMouseLook(bool enabled) { reo::linux_input::mouseLookWanted.store(enabled); }
+bool reoLinuxTakeMouseDelta(int* dx, int* dy, int* wheel) {
+    using namespace reo::linux_input;
+    if (dx) *dx = mouseDx.exchange(0);
+    if (dy) *dy = mouseDy.exchange(0);
+    if (wheel) *wheel = mouseWheel.exchange(0);
+    return mouseCaptured.load();
+}
+unsigned reoLinuxMouseButtons() { return reo::linux_input::mouseButtons.load(); }

@@ -6,11 +6,16 @@ if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
 endif()
 find_package(X11 REQUIRED)
 find_package(Threads REQUIRED)
+# Game controllers (runtime/input/linux_input.cpp): SDL2's controller database and rumble.
+find_library(REO_SDL2_LIBRARY NAMES SDL2 SDL2-2.0 REQUIRED)
 set(PS2RECOMP_LIBS
     "${PS2RECOMP_BUILD}/ps2xRuntime/libps2_runtime.a"
     "${PS2RECOMP_BUILD}/_deps/raylib-build/raylib/libraylib.a"
     "${PS2RECOMP_BUILD}/_deps/fmt-build/libfmt.a"
-    X11::X11 Threads::Threads ${CMAKE_DL_LIBS} m)
+    "${REO_SDL2_LIBRARY}" X11::X11 Threads::Threads ${CMAKE_DL_LIBS} m)
+# Modern camera: a Release build of game/native (room camera, analog control and input
+# owners and their dependencies). Empty builds the game without the camera.
+set(REO_LINUX_NATIVE_DIR "" CACHE PATH "game/native build linked for the modern camera")
 foreach(_reo_linux_library IN ITEMS
         "${PS2RECOMP_BUILD}/ps2xRuntime/libps2_runtime.a"
         "${PS2RECOMP_BUILD}/_deps/raylib-build/raylib/libraylib.a"

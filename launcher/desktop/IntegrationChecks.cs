@@ -22,6 +22,9 @@ internal static class IntegrationChecks {
             }
             var record=PlatformPaths.NativeRecord(root)??throw new IOException("Native game record missing.");
             var settings=new Settings{Exe=record["executable"],Iso=record["iso"],InputDeviceId="keyboard",CoopMode="offline",AntiAliasing=false,GpuMovies=false,LauncherBackgroundMovies=false};
+            // Opt-in: REO_CHECK_CAMERA=third|first plays the route with the modern camera on.
+            string? camera=Environment.GetEnvironmentVariable("REO_CHECK_CAMERA") is "third" or "first" ? Environment.GetEnvironmentVariable("REO_CHECK_CAMERA") : null;
+            if(camera!=null){settings.ModernCamera.Enabled=true;settings.ModernCamera.View=camera;}
             using var controller=new Controller();controller.Configure(settings);
             var game=new GameSession();
             try {
@@ -32,9 +35,16 @@ internal static class IntegrationChecks {
                     string log=File.ReadAllText(Path.Combine(game.Logs!,"stderr.log"))+File.ReadAllText(Path.Combine(game.Logs!,"stdout.log"));
                     if(log.Contains("[TEST-ROUTE] reached gameplay")){reached=true;break;}
                 }
+                if(reached&&camera!=null) {
+                    // Keep playing a little: the camera runs every gameplay frame.
+                    await Task.Delay(10000,deadline.Token);
+                    string log=File.ReadAllText(Path.Combine(game.Logs!,"stderr.log"))+File.ReadAllText(Path.Combine(game.Logs!,"stdout.log"));
+                    if(!log.Contains("[NATIVE-ROOM-CAMERA] installed mode=1"))throw new IOException("Modern camera was not installed. Inspect "+game.Logs);
+                    if(!game.Running)throw new IOException("Game stopped during gameplay with the modern camera. Inspect "+game.Logs);
+                }
                 if(game.Process is {} process)await PlatformRuntime.Stop(process);
                 if(!reached)throw new IOException("Common GameSession did not reach gameplay. Inspect "+game.Logs);
-                File.WriteAllText(Path.Combine(output,"report.json"),JsonSerializer.Serialize(new{passed=true,reachedGameplay=true,logs=game.Logs,executable=game.Process!.StartInfo.FileName,exitCode=game.Process.ExitCode}));return 0;
+                File.WriteAllText(Path.Combine(output,"report.json"),JsonSerializer.Serialize(new{passed=true,reachedGameplay=true,camera=camera??"fixed",logs=game.Logs,executable=game.Process!.StartInfo.FileName,exitCode=game.Process.ExitCode}));return 0;
             }finally{if(game.Process is {} process&&!process.HasExited)await PlatformRuntime.Stop(process);}
         }catch(Exception error){File.WriteAllText(Path.Combine(output,"report.json"),JsonSerializer.Serialize(new{passed=false,error=error.Message,utc=DateTime.UtcNow}));throw;}finally{Storage.Close();}
     }

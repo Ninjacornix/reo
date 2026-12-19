@@ -1083,6 +1083,7 @@
                   <WrapPanel x:Name="DiscFileActions">
                     <Button x:Name="ChooseIsoButton" Click="BrowseFile" Content="Choose ISO" Tag="iso" Margin="0,0,8,8" />
                     <Button x:Name="ImportDiscButton" Click="ImportDisc" Content="Import and build" Background="#FF9A4008" BorderBrush="{StaticResource Accent}" Margin="0,0,0,8" />
+                    <Button x:Name="RebuildGameButton" Click="RebuildGame" Content="Rebuild game" IsVisible="False" Margin="8,0,0,8" AutomationProperties.Name="Rebuild game" ToolTip.Tip="Compiles the game again from the selected disc (after an update, or if a build went wrong). The current build is replaced when the new one finishes." />
                   </WrapPanel>
                   <compat:Rc1TextBlock x:Name="SupportedDiscHint" FontSize="14" TextWrapping="Wrap" Margin="0,6,0,0" Classes="Hint" />
                   <compat:Rc1TextBlock x:Name="DiscValidationStatus" FontSize="14" TextWrapping="Wrap" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite" Classes="CoopStatus Hint" />

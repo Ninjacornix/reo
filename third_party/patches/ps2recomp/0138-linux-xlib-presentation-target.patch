@@ -21,15 +21,17 @@ diff --git a/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp b/ps2xRuntime/
 index bb17e3f..7db7846 100644
 --- a/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
-@@ -351,6 +351,15 @@ void ps2InstallModalRender(void *, void (*)()) {}
+@@ -351,6 +351,17 @@ void ps2InstallModalRender(void *, void (*)()) {}
  void *ps2PresentationWindow(void *nativeWindow, int width, int height) {
      return reoMetalLayerForWindow(nativeWindow, width, height);
  }
 +#elif defined(__linux__) && defined(REO_LINUX_XLIB_PRESENT)
 +void* reoLinuxPresentationWindow(void* glfwWindow, int width, int height);
-+void ps2HostSetMouseLook(bool) {}
-+bool ps2HostTakeMouseDelta(int *dx, int *dy, int *wheel) { if (dx) *dx = 0; if (dy) *dy = 0; if (wheel) *wheel = 0; return false; }
-+unsigned ps2HostMouseButtons() { return 0; }
++// Mouse look for native camera mods (0132), captured on the window thread by runtime/input/linux_input.cpp.
++void reoLinuxSetMouseLook(bool enabled); bool reoLinuxTakeMouseDelta(int *dx, int *dy, int *wheel); unsigned reoLinuxMouseButtons();
++void ps2HostSetMouseLook(bool enabled) { reoLinuxSetMouseLook(enabled); }
++bool ps2HostTakeMouseDelta(int *dx, int *dy, int *wheel) { return reoLinuxTakeMouseDelta(dx, dy, wheel); }
++unsigned ps2HostMouseButtons() { return reoLinuxMouseButtons(); }
 +void ps2InstallModalRender(void *, void (*)()) {}
 +void *ps2PresentationWindow(void *nativeWindow, int width, int height) {
 +    return reoLinuxPresentationWindow(nativeWindow, width, height);

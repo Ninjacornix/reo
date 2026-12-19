@@ -34,7 +34,9 @@ of Resident Evil Outbreak (PS2). It includes the online improvements from
 > Build and play File #1 natively on Linux x86-64, with the same Vulkan renderer as on
 > Windows (X11, or XWayland on Wayland desktops). Choose your ISO in the launcher, then
 > press **Build game** on the Play tab, as in the Windows release. The launcher compiles
-> the game from your disc with `tools/linux/build.py`. Keyboard and gamepads use the
+> the game from your disc with `tools/linux/build.py`; **Rebuild game** in Game files
+> compiles it again after an update. All three camera modes work, with the right stick
+> or mouse moving the camera. Keyboard and controllers (through SDL, with rumble) use the
 > launcher's bindings. Requirements, verified results and known limits:
 > [docs/LINUX.md](docs/LINUX.md).
 

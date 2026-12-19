@@ -70,16 +70,17 @@ internal static class PlatformRuntime {
             int index=Array.IndexOf(Ps2,source);return index<0?16:index;
         }));
     }
-    static void ConfigureLinux(ProcessStartInfo start,Settings settings,Controller controller) {
+    internal static void ConfigureLinux(ProcessStartInfo start,Settings settings,Controller controller) {
         start.Environment["REO_LINUX_KEYS"]=string.Join(',',Ps2.Select(name=>LinuxKey(settings.Keyboard[name])));
         start.Environment["REO_LINUX_CAMERA_KEYS"]=string.Join(',',InputMapping.Camera.Select(a=>LinuxKey(settings.Keyboard[a.Id])));
         var profile=controller.SelectedDevice.Kind=="playstation"?settings.PlayStation:settings.Xbox;
         start.Environment["REO_LINUX_DEADZONE"]=profile.DeadZone.ToString();
         start.Environment["REO_LINUX_SWAP_STICKS"]=profile.SwapSticks?"1":"0";
         start.Environment["REO_LINUX_INVERT_RIGHT_Y"]=profile.InvertRightY?"1":"0";
-        // SDL slots (launcher) and GLFW joystick ids (game) are numbered independently; pick a pad by
-        // keyboard-only versus automatic, not by slot.
-        start.Environment["REO_LINUX_INPUT_DEVICE"]=controller.SelectedDevice.Kind=="keyboard"?"keyboard":"auto";
+        start.Environment["REO_LINUX_RUMBLE"]=settings.RumbleEnabled?"1":"0";
+        // The keyboard and every connected controller (SDL, in connection order) always work
+        // together, as an Xbox pad does on Windows whichever device is selected.
+        start.Environment["REO_LINUX_INPUT_DEVICE"]="auto";
         start.Environment["REO_LINUX_PAD_MAPPING"]=string.Join(',',Ps2.Select(name=>{
             int code=profile.Buttons.GetValueOrDefault(name,InputMapping.PadDefaults()[name]);
             string? source=InputMapping.Actions.FirstOrDefault(a=>a.Code==code).Id;

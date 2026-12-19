@@ -2,6 +2,7 @@
 #include "device.hpp"
 #include "command_buffer.hpp"
 #include "../presentation_mode.h"
+#include "runtime/gs/performance.h"
 #include "smaa/resident_smaa.hpp"
 #include <algorithm>
 #include <cmath>
@@ -37,8 +38,8 @@ class ResidentXlibPresenter {
     Vulkan::ImageHandle heldSource_;
     struct Parameters {
         uint32_t sourceWidth, sourceHeight, destinationWidth, destinationHeight, flags;
-        // Match the shared final-pass shader ABI. The Windows launcher supplies
-        // overlay readings; this reference presenter keeps the overlay off.
+        // Match the shared final-pass shader ABI. No performance readings on Linux;
+        // fps carries the crosshair, intro and network overlay bits.
         uint32_t fps = 0, frameMs = 0, ups = 0;
         // Presentation warp (see resident_dxgi_presenter1c.h); mode 0 keeps it off on Linux.
         float warp[12] = {};
@@ -332,8 +333,16 @@ class ResidentXlibPresenter {
         }
         const uint32_t color = (colorPercent("REO_BRIGHTNESS", 0.5f, 1.5f) << 8u) |
                                (colorPercent("REO_GAMMA", 0.5f, 2.0f) << 16u);
-        const Parameters parameters{description.width, description.height, width_, height_,
-                                    (linear ? 1u : 0u) | (fxaa ? 2u : 0u) | color | layoutFlags()};
+        Parameters parameters{description.width, description.height, width_, height_,
+                              (linear ? 1u : 0u) | (fxaa ? 2u : 0u) | color | layoutFlags()};
+        // Overlay bits shared with the Windows presenter (present_native.frag).
+        if (reo::performance::crosshair_visible())
+            parameters.fps |= 0x40000000u;
+        if (reo::performance::intro_hidden())
+            parameters.fps |= 0x20000000u;  // black while the intro is skipped
+        if (reo::performance::network_veil.load(std::memory_order_relaxed))  // black + spinner
+            parameters.fps = (parameters.fps & 0xf000ffffu) | 0x30000000u | ((uint32_t(submitted_ / 4u) & 0xffu) << 16) |
+                             ((uint32_t(reo::performance::network_stage.load(std::memory_order_relaxed)) & 0xfu) << 24);
         command->push_constants(&parameters, 0, sizeof(parameters));
         command->draw(3);
         command->end_render_pass();

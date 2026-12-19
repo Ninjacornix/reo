@@ -35,7 +35,7 @@ bool Input::init() {
 #ifdef REO_PLATFORM_MACOS
     printf("[INPUT] Initialized (GameController + macOS keyboard)\n");
 #elif defined(REO_PLATFORM_LINUX)
-    printf("[INPUT] Initialized (raylib gamepads + Linux keyboard)\n");
+    printf("[INPUT] Initialized (SDL game controllers + Linux keyboard)\n");
 #else
     printf("[INPUT] Initialized (XInput + keyboard)\n");
 #endif

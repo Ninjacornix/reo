@@ -936,6 +936,27 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
             APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
     endif()
 
+    # Linux modern camera: the room camera, analog control and input owners with the
+    # game/native archives they call (Windows release kits add the same units).
+    if(REO_LINUX_NATIVE_DIR AND GAME_DEFINE STREQUAL "REO_GAME_FILE1")
+        file(GLOB_RECURSE _reo_native_archives "${REO_LINUX_NATIVE_DIR}/*.a")
+        if(NOT _reo_native_archives)
+            message(FATAL_ERROR "No game/native archives in ${REO_LINUX_NATIVE_DIR}")
+        endif()
+        set(_reo_camera_sources
+            overrides/native_camera/room_camera_adapter.cpp
+            overrides/native_gameplay/analog_control_adapter.cpp
+            overrides/native_gameplay/input_adapter.cpp)
+        target_sources(${TARGET_NAME} PRIVATE ${_reo_camera_sources})
+        set_source_files_properties(${_reo_camera_sources} TARGET_DIRECTORY ${TARGET_NAME}
+            PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+        set_property(SOURCE ${_reo_camera_sources} TARGET_DIRECTORY ${TARGET_NAME}
+            APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
+        set_property(SOURCE ${_reo_camera_sources} reo_bootstrap.cpp TARGET_DIRECTORY ${TARGET_NAME}
+            APPEND PROPERTY COMPILE_DEFINITIONS REO_BUILD_NATIVE_ROOM_CAMERA=1)
+        target_link_libraries(${TARGET_NAME} PRIVATE -Wl,--start-group ${_reo_native_archives} -Wl,--end-group)
+    endif()
+
     if(REO_BUILD_GPU_PARENT_NATURAL_HOOKS AND GAME_DEFINE STREQUAL "REO_GAME_FILE1")
         set_property(SOURCE reo_bootstrap.cpp TARGET_DIRECTORY ${TARGET_NAME}
             APPEND PROPERTY COMPILE_DEFINITIONS REO_HAVE_GPU_PARENT_NATURAL_HOOKS=1)

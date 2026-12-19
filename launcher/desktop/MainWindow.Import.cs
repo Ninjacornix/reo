@@ -205,6 +205,10 @@ public partial class MainWindow {
         bool verified = discCheck is { Ok: true } && discCheck.Matches(settings.GetGameSource(), settings.Game.Id);
         ImportDiscButton.IsEnabled = Playable(settings.Game.Id) && settings.FilesPresent(root) &&
                                      verified && idle;
+        // Linux checkouts compile the game locally; once a build exists it can be compiled again.
+        RebuildGameButton.IsVisible = !LocalBuildKit && LinuxGameBuild.Available(root, settings.Game.Id) &&
+                                      File.Exists(settings.GetExe());
+        RebuildGameButton.IsEnabled = Playable(settings.Game.Id) && verified && idle;
         ExistingBuildButton.IsEnabled = Playable(settings.Game.Id) && idle;
         if (importCancellation != null)
             return;
@@ -273,7 +277,8 @@ public partial class MainWindow {
     }
     void CancelImport(object? sender, RoutedEventArgs e) => importCancellation?.Cancel();
     async void ImportDisc(object? sender, RoutedEventArgs e) => await ImportSelectedDisc();
-    async Task ImportSelectedDisc() {
+    async void RebuildGame(object? sender, RoutedEventArgs e) => await ImportSelectedDisc(rebuild: true);
+    async Task ImportSelectedDisc(bool rebuild = false) {
         if (updating || game.Running || launching || backingUp)
             return;
         bool linuxBuild = !LocalBuildKit && LinuxGameBuild.Available(root, settings.Game.Id);
@@ -292,7 +297,7 @@ public partial class MainWindow {
             PrepareImportedBackgroundVideos();
             if (LocalBuildKit)
                 await LocalGameBuild.Ensure(root, imported, progress, importCancellation!.Token, game: settings.Game.Id);
-            else if (linuxBuild && !File.Exists(settings.GetExe()))
+            else if (linuxBuild && (rebuild || !File.Exists(settings.GetExe())))
                 settings.SetFile("exe", await LinuxGameBuild.Build(root, settings.GetGameSource(), progress, importCancellation!.Token));
             settings.Save();
             OriginalAssetExport? originalAssets = null;
@@ -302,11 +307,14 @@ public partial class MainWindow {
                 settings.RememberGamePak(originalAssets); settings.Save();
             }
             Status.Text = originalAssets != null ? $"Game ready. {originalAssets.Entries:N0} original assets {(originalAssets.Reused ? "already exported" : "exported")}."
+                : rebuild ? "Game rebuilt. Ready to play."
                 : imported.Reused ? "Game data is already imported." : "Game imported. Ready to play.";
         } catch (OperationCanceledException) {
-            Status.Text = exportingOriginalAssets ? "Asset export canceled. Imported game files are kept." : "Import canceled.";
+            Status.Text = exportingOriginalAssets ? "Asset export canceled. Imported game files are kept."
+                : rebuild ? "Rebuild canceled. See build-linux/launcher-build.log." : "Import canceled.";
         } catch (Exception error) {
-            Status.Text = exportingOriginalAssets ? "Game ready. Original asset export failed: " + error.Message : "Could not import: " + error.Message;
+            Status.Text = exportingOriginalAssets ? "Game ready. Original asset export failed: " + error.Message
+                : (rebuild ? "Could not rebuild: " : "Could not import: ") + error.Message;
             if (!exportingOriginalAssets && error is InvalidDataException) {
                 var file = new FileInfo(settings.GetGameSource());
                 discCheck = new(settings.Game.Id, file.FullName, file.Length, file.LastWriteTimeUtc.Ticks, false,
