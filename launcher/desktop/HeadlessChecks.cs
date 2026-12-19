@@ -47,14 +47,25 @@ internal static class HeadlessChecks {
         Check(InputMapping.Keyboard(window.settings.Keyboard,k=>k==38)==new Pad(1),
               "Keyboard movement must send only the digital D-pad after remapping.");
         Control<Button>("ResetBindingsButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        // Controls > Modern camera: tab, switch, sliders reach settings and the game environment.
+        // Controls > Camera: tab, mode, sliders reach settings and the game environment.
         Control<Button>("ModernCameraTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
         Check(Control<StackPanel>("ModernCameraPanel").IsVisible && !Control<StackPanel>("InputBindingsPanel").IsVisible,
               "Modern camera tab does not show its panel.");
-        Check(!window.settings.ModernCamera.Enabled && !Control<Slider>("ModernCameraDistance").IsEnabled,
-              "Modern camera must start off with its options disabled.");
-        Control<CheckBox>("ModernCameraSwitch").IsChecked=true;
+        Check(!window.settings.ModernCamera.Enabled && Control<ComboBox>("ModernCameraMode").SelectedIndex==0 &&
+              !Control<Slider>("ModernCameraDistance").IsEnabled,
+              "The camera must start Fixed with its options disabled.");
+        Control<ComboBox>("ModernCameraMode").SelectedIndex=2;
+        Dispatcher.UIThread.RunJobs();
+        Check(window.settings.ModernCamera is {Enabled:true,View:"first",Mode:"first"} &&
+              ModernCamera.Environment(window.settings.ModernCamera)["REO_CAMERA_VIEW"]=="first",
+              "Choosing First person does not reach saved settings and the game environment.");
+        Control<ComboBox>("ModernCameraMode").SelectedIndex=0;
+        Dispatcher.UIThread.RunJobs();
+        Check(window.settings.ModernCamera is {Enabled:false,View:"first"} && ModernCamera.Environment(window.settings.ModernCamera).Count==0 &&
+              !Control<Slider>("ModernCameraDistance").IsEnabled,
+              "Choosing Fixed must use the original camera and keep the last modern view.");
+        Control<ComboBox>("ModernCameraMode").SelectedIndex=1;
         Dispatcher.UIThread.RunJobs();
         Control<Slider>("ModernCameraDistance").Value=420;
         Control<Slider>("ModernCameraShoulder").Value=50;
@@ -70,9 +81,9 @@ internal static class HeadlessChecks {
               "Modern camera settings do not reach the game environment or labels.");
         Control<Button>("ModernCameraResetButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
-        Check(window.settings.ModernCamera is {Enabled:true,Distance:170,Shoulder:45,InvertY:false},
-              "Resetting camera settings must keep the switch and restore defaults.");
-        Control<CheckBox>("ModernCameraSwitch").IsChecked=false;
+        Check(window.settings.ModernCamera is {Mode:"third",Distance:170,Shoulder:45,InvertY:false},
+              "Resetting camera settings must keep the camera mode and restore defaults.");
+        Control<ComboBox>("ModernCameraMode").SelectedIndex=0;
         Control<Button>("BindingsTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
         Check(!Control<StackPanel>("ModernCameraPanel").IsVisible && Control<StackPanel>("InputBindingsPanel").IsVisible,

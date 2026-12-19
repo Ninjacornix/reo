@@ -71,5 +71,13 @@ internal static class KeyboardInputTests {
         check(skip["REO_SKIP_INTRO"]=="1"&&skip.Count==1&&IntroSkip.Environment("file2",true).Count==1,"start at the main menu skips the boot screens in the game, without fast-forwarding");
         check(IntroSkip.Environment("file1",false).Count==0&&JsonSerializer.Deserialize<Settings>("{}")!.SkipIntro,"skipping the intro is on by default and off sets nothing");
         check(JsonSerializer.Deserialize<Settings>("{}")!.ModernCamera is {Enabled:false,MouseLook:true,Crosshair:true,ShoulderSide:"right"},"older settings default to the original camera with mouse look ready");
+        check(JsonSerializer.Deserialize<Settings>("{}")!.ModernCamera.Mode=="fixed","older settings default to the Fixed camera mode");
+        check(JsonSerializer.Deserialize<Settings>("{\"ModernCamera\":{\"Enabled\":true,\"View\":\"first\"}}")!.ModernCamera.Mode=="first","settings from the on/off switch read as the matching camera mode");
+        foreach (var mode in ModernCameraOptions.Modes) {
+            var chosen=new ModernCameraOptions{Mode=mode};
+            var back=JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(new Settings{ModernCamera=chosen}))!.ModernCamera;
+            check(back.Mode==mode && (ModernCamera.Environment(back).Count==0)==(mode=="fixed"),$"camera mode {mode} round-trips and sets the game environment");
+        }
+        check(!JsonSerializer.Serialize(new ModernCameraOptions()).Contains("\"Mode\""),"the camera mode is stored as Enabled and View only");
     }
 }

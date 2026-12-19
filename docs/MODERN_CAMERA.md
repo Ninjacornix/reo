@@ -8,13 +8,22 @@ with a controller and with keyboard and mouse.
 
 ## Turning it on
 
-Launcher: **Controls > Modern camera**, switch it on. It applies to the selected
-game when its installed build contains the native camera (otherwise a line in the
-tab says so and the original camera is used). Settings apply on the next launch.
+Launcher: **Controls > Camera**, choose the **Camera mode**:
+
+| Camera mode | Effect |
+|---|---|
+| Fixed (original angles) | The game's own fixed camera angles (default) |
+| Third person | Over-the-shoulder camera; L3 (Z) switches to first person during play |
+| First person | View from the character's eyes; L3 (Z) switches to third person during play |
+
+Third and first person apply to the selected game when its installed build contains
+the native camera (otherwise a line in the tab says so and the original camera is
+used). Settings apply on the next launch. `settings.json` stores the choice as
+`ModernCamera.Enabled` (false for Fixed) and `ModernCamera.View` (`third`/`first`),
+so settings written by older launchers keep their choice.
 
 | Setting | Effect |
 |---|---|
-| Starting view | Third person (over the shoulder) or first person |
 | Mouse look | Mouse turns the camera. Fullscreen captures the cursor at once; in a window, click into the game first |
 | Invert vertical look | Up/down reversed for stick and mouse |
 | Mouse sensitivity | 10–400 % of 0.06° per mouse count |

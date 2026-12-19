@@ -534,7 +534,7 @@
               <WrapPanel Margin="0,2,0,12">
                 <Button x:Name="BindingsTab" Click="ShowBindings" Content="Button map" Margin="0,0,8,0" />
                 <Button x:Name="LayoutTab" Click="ShowInputLayout" Content="Stick settings" Margin="0,0,8,0" />
-                <Button x:Name="ModernCameraTab" Click="ShowModernCamera" Content="Modern camera" />
+                <Button x:Name="ModernCameraTab" Click="ShowModernCamera" Content="Camera" />
               </WrapPanel>
               <Border Height="1" Background="{StaticResource Line}" Margin="0,0,0,12" />
               <StackPanel x:Name="InputBindingsPanel">
@@ -585,22 +585,17 @@
                 </StackPanel>
               </StackPanel>
               <StackPanel x:Name="ModernCameraPanel" IsVisible="false">
+                <compat:Rc1TextBlock Text="Camera" FontSize="18" Margin="0,0,0,10" />
                 <Grid Margin="0,0,0,10">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition />
-                    <ColumnDefinition Width="Auto" />
-                  </Grid.ColumnDefinitions>
-                  <compat:Rc1TextBlock x:Name="ModernCameraLabel" Text="Modern camera" FontSize="18" VerticalAlignment="Center" />
-                  <CheckBox x:Name="ModernCameraSwitch" IsCheckedChanged="ModernCameraChanged" Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="Third-person camera" AutomationProperties.LabeledBy="{Binding ElementName=ModernCameraLabel}" Classes="ToggleSwitch" />
-                </Grid>
-                <compat:Rc1TextBlock x:Name="ModernCameraSupport" FontSize="14" TextWrapping="Wrap" Margin="0,0,0,10" Classes="Hint" />
-                <Grid Margin="0,0,0,10">
-                  <compat:Rc1TextBlock x:Name="ModernCameraViewLabel" Text="Starting view" VerticalAlignment="Center" />
-                  <ComboBox x:Name="ModernCameraView" SelectionChanged="ModernCameraViewChanged" Width="300" HorizontalAlignment="Right" AutomationProperties.Name="Starting camera view" AutomationProperties.LabeledBy="{Binding ElementName=ModernCameraViewLabel}">
+                  <compat:Rc1TextBlock x:Name="ModernCameraModeLabel" Text="Camera mode" VerticalAlignment="Center" />
+                  <ComboBox x:Name="ModernCameraMode" SelectionChanged="ModernCameraViewChanged" Width="300" HorizontalAlignment="Right" AutomationProperties.Name="Camera mode" AutomationProperties.LabeledBy="{Binding ElementName=ModernCameraModeLabel}">
+                    <ComboBoxItem Content="Fixed (original angles)" />
                     <ComboBoxItem Content="Third person" />
                     <ComboBoxItem Content="First person" />
                   </ComboBox>
                 </Grid>
+                <compat:Rc1TextBlock x:Name="ModernCameraModeHint" FontSize="14" TextWrapping="Wrap" Margin="0,0,0,10" Classes="Hint" />
+                <compat:Rc1TextBlock x:Name="ModernCameraSupport" FontSize="14" TextWrapping="Wrap" Margin="0,0,0,10" Classes="Hint" />
                 <CheckBox x:Name="ModernCameraMouse" IsCheckedChanged="ModernCameraChanged" Content="Mouse look" Margin="0,0,0,6" />
                 <CheckBox x:Name="ModernCameraInvert" IsCheckedChanged="ModernCameraChanged" Content="Invert vertical look" Margin="0,0,0,6" />
                 <CheckBox x:Name="ModernCameraCrosshair" IsCheckedChanged="ModernCameraChanged" Content="Show crosshair" Margin="0,0,0,12" />

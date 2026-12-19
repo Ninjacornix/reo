@@ -254,7 +254,7 @@ right-stick and mouse look (SDK patch `0132`), camera-relative walking through
 the game's own analog path (no new movement code: `6621F0` uses the published
 eye/aim), wall collision via o2 `0x5795E0`, smoothing, R1/right-button aim that
 turns the actor to the camera yaw, R3 recentre, wheel zoom, yield to scripted
-cameras, launcher Controls > Modern camera tab (settings, build detection,
+cameras, launcher Controls > Camera tab (settings, build detection,
 keyboard movement as left stick).
 
 | Run (build v10, kit v5) | Rooms | Result |

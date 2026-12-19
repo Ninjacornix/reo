@@ -1,15 +1,15 @@
 namespace Outbreak.Launcher.Desktop;
 
-// Controls > Modern camera: third-person camera options (launcher/ModernCamera.cs).
+// Controls > Camera: fixed, third-person or first-person camera and its options
+// (launcher/ModernCamera.cs).
 public partial class MainWindow {
     bool modernCameraUpdating;
 
     void InitializeModernCamera() {
         modernCameraUpdating = true;
         var o = settings.ModernCamera.Clamped();
-        ModernCameraSwitch.IsChecked = o.Enabled;
+        ModernCameraMode.SelectedIndex = Math.Max(0, Array.IndexOf(ModernCameraOptions.Modes, o.Mode));
         ModernCameraMouse.IsChecked = o.MouseLook;
-        ModernCameraView.SelectedIndex = o.View == "first" ? 1 : 0;
         ModernCameraInvert.IsChecked = o.InvertY;
         ModernCameraCrosshair.IsChecked = o.Crosshair;
         ModernCameraMouseSensitivity.Value = o.MouseSensitivity;
@@ -26,9 +26,15 @@ public partial class MainWindow {
         ModernCameraStickLabel.Text = $"Stick look speed: {(int)ModernCameraStickSpeed.Value}%";
         ModernCameraDistanceLabel.Text = $"Distance: {(int)ModernCameraDistance.Value}";
         ModernCameraShoulderLabel.Text = $"Shoulder offset: {(int)ModernCameraShoulder.Value}";
-        bool enabled = ModernCameraSwitch.IsChecked == true;
+        string mode = SelectedCameraMode();
+        bool enabled = mode != ModernCameraOptions.Fixed;
+        ModernCameraModeHint.Text = mode switch {
+            ModernCameraOptions.ThirdPerson => "Over-the-shoulder camera. L3 (Z) switches to first person during play.",
+            ModernCameraOptions.FirstPerson => "View from the character's eyes. L3 (Z) switches to third person during play.",
+            _ => "The game's original fixed camera angles."
+        };
         foreach (var control in new Avalonia.Controls.Control[] {
-                     ModernCameraView, ModernCameraMouse, ModernCameraInvert, ModernCameraCrosshair, ModernCameraMouseSensitivity,
+                     ModernCameraMouse, ModernCameraInvert, ModernCameraCrosshair, ModernCameraMouseSensitivity,
                      ModernCameraStickSpeed, ModernCameraDistance, ModernCameraShoulder, ModernCameraSide })
             control.IsEnabled = enabled;
         ModernCameraMouseSensitivity.IsEnabled = enabled && ModernCameraMouse.IsChecked == true;
@@ -39,14 +45,21 @@ public partial class MainWindow {
         bool supported = ModernCamera.Supported(exe);
         ModernCameraSupport.Text = supported ? ""
             : $"The installed {(game == "file2" ? "File #2" : "File #1")} build does not include the modern camera yet; the original camera is used.";
-        ModernCameraSupport.IsVisible = !supported;
+        ModernCameraSupport.IsVisible = enabled && !supported;
+    }
+
+    string SelectedCameraMode() {
+        int index = ModernCameraMode.SelectedIndex;
+        return index >= 0 && index < ModernCameraOptions.Modes.Length ? ModernCameraOptions.Modes[index] : ModernCameraOptions.Fixed;
     }
 
     void SaveModernCamera() {
+        var previous = settings.ModernCamera;
         settings.ModernCamera = new ModernCameraOptions {
-            Enabled = ModernCameraSwitch.IsChecked == true,
+            // Fixed keeps the last modern view so switching back restores it.
+            View = previous.View,
+            Mode = SelectedCameraMode(),
             MouseLook = ModernCameraMouse.IsChecked == true,
-            View = ModernCameraView.SelectedIndex == 1 ? "first" : "third",
             InvertY = ModernCameraInvert.IsChecked == true,
             Crosshair = ModernCameraCrosshair.IsChecked == true,
             MouseSensitivity = (int)Math.Round(ModernCameraMouseSensitivity.Value),
@@ -77,8 +90,9 @@ public partial class MainWindow {
     }
 
     void ResetModernCamera(object? sender, RoutedEventArgs e) {
-        bool enabled = settings.ModernCamera.Enabled;
-        settings.ModernCamera = new ModernCameraOptions { Enabled = enabled };
+        // The camera mode is a choice, not a tuning value: reset keeps it.
+        string mode = settings.ModernCamera.Mode;
+        settings.ModernCamera = new ModernCameraOptions { Mode = mode };
         InitializeModernCamera();
         SaveInputPreferences();
     }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text.Json.Serialization;
 
 namespace Outbreak.Launcher;
 
@@ -11,10 +12,25 @@ namespace Outbreak.Launcher;
 // between third and first person; R3 (X) recentres the camera (the shoulder is chosen here); aiming shows a crosshair and picks the game's
 // aim height from where the camera looks.
 public sealed class ModernCameraOptions {
+    // The three launcher choices. Fixed is the game's original camera angles.
+    public const string Fixed = "fixed", ThirdPerson = "third", FirstPerson = "first";
+    public static readonly string[] Modes = [Fixed, ThirdPerson, FirstPerson];
+
     public bool Enabled { get; set; }
     public bool MouseLook { get; set; } = true;
     // "third" or "first"; L3 (Z on keyboard) switches during play.
     public string View { get; set; } = "third";
+
+    // Fixed, third person or first person, stored as Enabled and View so older
+    // settings files and launchers read the same choice.
+    [JsonIgnore]
+    public string Mode {
+        get => !Enabled ? Fixed : View == FirstPerson ? FirstPerson : ThirdPerson;
+        set {
+            Enabled = value is ThirdPerson or FirstPerson;
+            if (Enabled) View = value;
+        }
+    }
     // Percent of the default sensitivities (mouse 0.06 degrees per count, stick 4/3 degrees per frame).
     public int MouseSensitivity { get; set; } = 100;
     public int StickSpeed { get; set; } = 100;
