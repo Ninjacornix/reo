@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text;
 using System.Text.Json;
 
 namespace Outbreak.Launcher;
@@ -11,59 +10,38 @@ internal static class GlobalItemCatalogue {
     internal static string Prepare(string discRoot, string logs, string game = "file1") {
         _ = DiscImport.ExpectedElf(game);
         using var archive = File.OpenRead(Path.Combine(discRoot, "NETBIO00.DAT"));
-        byte[] Read(long offset, int size) {
-            if (offset < 0 || size < 0 || offset > archive.Length - size)
-                throw new IOException("Item catalogue archive range is invalid.");
-            archive.Position = offset;
-            var bytes = new byte[size]; archive.ReadExactly(bytes); return bytes;
-        }
-        Dictionary<string, (long Offset, int Size)> Directory(long origin) {
-            var header = Read(origin, 8);
-            if (!header.AsSpan(0, 4).SequenceEqual("AFS\0"u8))
-                throw new IOException("Item catalogue archive is not AFS.");
-            int count = BitConverter.ToInt32(header, 4);
-            if (count is < 1 or > 65536) throw new IOException("Invalid item archive count.");
-            var table = Read(origin + 8, checked(count * 8 + 8));
-            uint names = BitConverter.ToUInt32(table, count * 8), namesSize = BitConverter.ToUInt32(table, count * 8 + 4);
-            if (namesSize < count * 48) throw new IOException("Item archive names are missing.");
-            var result = new Dictionary<string, (long, int)>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < count; ++i) {
-                var name = Encoding.ASCII.GetString(Read(origin + names + i * 48L, 32)).TrimEnd('\0', ' ');
-                uint offset = BitConverter.ToUInt32(table, i * 8), size = BitConverter.ToUInt32(table, i * 8 + 4);
-                if (origin + offset > archive.Length - size || size > int.MaxValue)
-                    throw new IOException("Invalid item archive member.");
-                if (!result.TryAdd(name, (origin + offset, (int)size)) &&
-                    (name.StartsWith("objS", StringComparison.OrdinalIgnoreCase) ||
-                     name.StartsWith("item", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".afs", StringComparison.OrdinalIgnoreCase)))
-                    throw new IOException("Ambiguous item archive member.");
-            }
-            return result;
-        }
-        var outer = Directory(0);
         var entries = new SortedDictionary<ushort, Entry>();
         var models = new Dictionary<int,byte[]>();
         var materials = new Dictionary<int,byte[]>();
         var nativeRows = new Dictionary<int, List<byte[]>>();
-        var rom = game == "file2" ? Directory(outer["romdata_usa.afs"].Offset) : null;
         string[] scenarios = game == "file2" ? new[] { "006", "010", "015", "026", "040" }
                                              : new[] { "001", "002", "028", "035", "041" };
         string[] modelScenarios = game == "file2"
             ? scenarios.Concat(new[] { "020", "021", "022", "023", "027", "029", "030" }).ToArray()
             : scenarios;
-        foreach (string scenario in modelScenarios) {
-            var nested = Directory(outer["r" + scenario + ".afs"].Offset);
-            int number=int.Parse(scenario,System.Globalization.CultureInfo.InvariantCulture);
-            var bank=nested[$"OBJS{number:00}.NBD"];
-            if(bank.Size>2*1024*1024) throw new IOException("Object model bank is too large.");
-            models.Add(number,Read(bank.Offset,bank.Size));
+        var assets = modelScenarios.Select(scenario => {
+            int number = int.Parse(scenario, System.Globalization.CultureInfo.InvariantCulture);
+            return (Scenario: scenario, Number: number, Room: $"r{scenario}.afs", Models: $"OBJS{number:00}.NBD",
+                    Items: $"item{scenario}.dat", Material: $"objS{number:00}.mat");
+        }).ToArray();
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var roomNames = assets.Select(x => x.Room).ToHashSet(comparer);
+        const string archiveName = "NETBIO00.DAT", romName = "romdata_usa.afs";
+        if (game == "file2") roomNames.Add(romName);
+        var outer = RandomizerArchive.Directory(archive, new(archiveName, 0, archive.Length), roomNames.Contains, comparer);
+        var materialNames = assets.Select(x => x.Material).ToHashSet(comparer);
+        var rom = game == "file2" ? RandomizerArchive.Directory(archive,
+            RandomizerArchive.Required(outer, archiveName, romName), materialNames.Contains, comparer) : null;
+        foreach (var (scenario, number, room, modelName, itemName, materialName) in assets) {
+            var container = RandomizerArchive.Required(outer, archiveName, room);
+            var nested = RandomizerArchive.Directory(archive, container,
+                name => comparer.Equals(name, modelName) || comparer.Equals(name, itemName), comparer);
+            models.Add(number, RandomizerArchive.Read(archive, RandomizerArchive.Required(nested, room, modelName), 2 * 1024 * 1024));
             if (rom != null) {
-                var material = rom[$"objS{number:00}.mat"];
-                if (material.Size > 65536) throw new IOException("Object material table is too large.");
-                materials.Add(number,Read(material.Offset,material.Size));
+                var material = RandomizerArchive.Required(rom, romName, materialName);
+                materials.Add(number, RandomizerArchive.Read(archive, material, 65536));
             }
-            var member = nested["item" + scenario + ".dat"];
-            if (member.Size > 1024 * 1024) throw new IOException("Item definitions are too large.");
-            byte[] data = Read(member.Offset, member.Size);
+            byte[] data = RandomizerArchive.Read(archive, RandomizerArchive.Required(nested, room, itemName), 1024 * 1024);
             int U32(int at) {
                 if (at < 0 || at > data.Length - 4) throw new IOException("Invalid item definition offset.");
                 uint value = BitConverter.ToUInt32(data, at);

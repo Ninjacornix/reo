@@ -1,0 +1,21 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "RE: Outbreak",
+  "repo": "Ninjacornix/reo",
+  "start": {
+    "program": ["Outbreak.Launcher.exe"]
+  },
+  "saves": ["{install}/data/memory-cards"],
+  "folders": {
+    "logs": [{ "path": "{install}/data/sessions" }],
+    "cards": [{ "path": "{install}/data/memory-cards" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Open Session Logs", "open": "logs" },
+    { "id": "cards", "label": "Open Memory Cards Folder", "open": "cards" }
+  ],
+  "system": {
+    "windows": { "version": "10" }
+  }
+}

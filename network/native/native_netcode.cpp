@@ -62,7 +62,7 @@ constexpr uint64_t StreamIntervalUs=33333;
 // stays in the room. Receivers hold the last pose for this long instead of
 // dropping back to local AI, which would snap back when the stream resumes.
 // A claim for a room ends at once when its producer reports another room.
-constexpr uint64_t EnemyHoldUs=1500000, EnemyTrackExpiryUs=3000000;
+constexpr uint64_t EnemyHoldUs=1500000;
 // A producer that stops publishing a room (authority handed over, room left,
 // transition, loop stalled) sends a release so receivers stop holding its last
 // pose at once. It is unreliable, so it is repeated; the hold still covers a lost
@@ -82,14 +82,25 @@ State& runtime() { return *sharedRuntime(); }
 uint64_t nowUs() { return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 bool verboseLogs() {
     static const bool on = [] {
-        const char* trace = std::getenv("REO_NET_TRACE");       // launcher: Developer > Transport log
-        const char* debug = std::getenv("OUTBREAK_DEBUG_LOGS");
-        if (debug && *debug) return std::strcmp(debug, "0") != 0;   // an explicit choice wins
-#ifdef OUTBREAK_TEST_BUILD
-        (void)trace;
-        return true;   // test builds handed to testers log by default
+        auto setting = [](const char* name) -> std::string {
+#ifdef _MSC_VER
+            char* value = nullptr;
+            size_t length = 0;
+            if (_dupenv_s(&value, &length, name) || !value) return {};
+            std::unique_ptr<char, decltype(&std::free)> owned(value, &std::free);
+            return owned.get();
 #else
-        return trace && *trace && std::strcmp(trace, "0") != 0;
+            const char* value = std::getenv(name);
+            return value ? value : "";
+#endif
+        };
+        const auto debug = setting("OUTBREAK_DEBUG_LOGS");
+        if (!debug.empty()) return debug != "0";
+#ifdef OUTBREAK_TEST_BUILD
+        return true;
+#else
+        const auto trace = setting("REO_NET_TRACE");
+        return !trace.empty() && trace != "0";
 #endif
     }();
     return on;
@@ -141,33 +152,28 @@ bool State::enemyReceive(uint32_t source,uint32_t sequence,uint64_t sent,uint64_
         std::find(status_.members.begin(),status_.members.end(),source)==status_.members.end() ||
         status_.mode!=Mode::Enhanced || !(status_.features&EnemyStream) ||
         now<status_.received || now-status_.received>2500000) return false;
-    if (value.count==0) {
-        // Release: that producer stopped simulating this room. Its claim ends now;
-        // an older (reordered) release never cancels newer frames.
-        for (auto& t:enemyTracks_) {
-            if (t.source!=source || t.room!=value.room || t.authority!=value.authority) continue;
-            if (t.numbered && !newer(sequence,t.sequence)) return false;
-            t.frames.clear(); t.sequence=sequence; t.numbered=true;
-        }
+    // Sequence numbers belong to a producer across all game rooms. Keep its
+    // slot even after a release so delayed frames cannot recreate the claim.
+    auto it=std::find_if(enemyTracks_.begin(),enemyTracks_.end(),
+                         [source](const auto& track){ return track.source==source; });
+    if (it==enemyTracks_.end()) {
+        it=std::find_if(enemyTracks_.begin(),enemyTracks_.end(),
+                        [](const auto& track){ return !track.source; });
+        if (it==enemyTracks_.end()) return false;
+        it->source=source;
+    }
+    auto& t=*it;
+    if (t.numbered && !newer(sequence,t.sequence)) return false;
+    const bool sameClaim=t.room==value.room && t.authority==value.authority;
+    if (!value.count) {
+        if (sameClaim) t.frames.clear();
+        t.sequence=sequence;
+        t.numbered=true;
         return true;
     }
-    // One buffer per producing member. A different room or owner slot starts a
-    // fresh buffer; frames from different producers are never blended.
-    EnemyTrack* found=nullptr;
-    for (auto& candidate:enemyTracks_) if (candidate.source==source) found=&candidate;
-    if (!found) {
-        for (auto& candidate:enemyTracks_) {
-            const bool stale=candidate.frames.empty() || now-candidate.frames.back().arrived>EnemyTrackExpiryUs;
-            if (!candidate.source || stale) { found=&candidate; break; }
-        }
-        if (!found) return false;
-        *found={}; found->source=source;
-    }
-    auto& t=*found;
-    if (t.room!=value.room || t.authority!=value.authority) {
+    if (!sameClaim) {
         t={}; t.source=source; t.room=value.room; t.authority=value.authority;
     }
-    if (t.numbered && !newer(sequence,t.sequence)) return false;
     if (!t.frames.empty() && sent<=t.frames.back().sent) return false;
     if (!t.frames.empty()) {
         const auto& p=t.frames.back();

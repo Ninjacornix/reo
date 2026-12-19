@@ -29,7 +29,7 @@ tab says so and the original camera is used). Settings apply on the next launch.
 | Action | Controller | Keyboard and mouse |
 |---|---|---|
 | Look | Right stick | Mouse |
-| Walk forward / sideways / back (the character always faces where the camera points) | Left stick | Movement keys (WASD by default) |
+| Walk forward / sideways / back relative to the camera | Left stick | Movement keys (WASD by default) |
 | Aim: the camera moves closer, a crosshair appears, the character and gun turn to it | Hold R1 | Hold right mouse button (or the R1 key) |
 | Move while aiming (no walk animation) | Left stick | Movement keys |
 | Fire / action | Cross | Left mouse button (or the Cross key) |
@@ -51,11 +51,10 @@ Characters still move at 30 Hz. `REO_CAMERA_WARP=0` turns it off.
 
 ## Modern TPS facing
 
-The character turns toward the crosshair point every frame (rate-limited, `turn_rate`
-degrees per frame), not only while aiming. Forward input walks or runs with the game's own
-animation straight ahead; sideways and backward input moves the character relative to the
-camera (wall-checked) while it keeps facing the camera, so it slides without a walk cycle.
-`face=0` restores the original behaviour (the character turns toward its walking direction).
+Forward input turns the character toward the camera heading at up to `turn_rate`
+degrees per frame. Sideways and backward input use the game's camera-relative analog
+movement. Releasing the stick keeps the last movement heading. Holding aim turns the
+character toward the crosshair. `face=0` leaves movement facing to the game.
 
 A frame the native camera refuses no longer shows the room's fixed angle: the original
 camera still evaluates it, then the modern view is published again. Scripted camera
@@ -73,8 +72,9 @@ selections (doors, events) hand the camera back to the game only after they last
 - Aiming: after the game's aim update (File #1 `0x586AA0`, File #2 `0x5A2020`) the
   character's yaw and gun elevation (`+0xBC8` / `+0xBE0`) point at the crosshair
   point (the screen-centre ray hit-tested against the room), measured from the gun.
-- Walls: the game's segment test against room geometry pulls the camera in front
-  of walls and stops movement while aiming.
+- The camera follows the animated player model as it lowers during a crouch or fall.
+- Both views check room geometry from the player's current position and pull the
+  camera in before it reaches a wall. Movement while aiming also checks room geometry.
 - Room culling still follows the room camera record nearest the character.
 - Door and event cameras keep the original angle; the camera returns when
   ordinary play resumes. Cutscenes are unaffected.

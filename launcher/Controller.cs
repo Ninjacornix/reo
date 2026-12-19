@@ -80,10 +80,17 @@ public sealed partial class Controller : IDisposable {
         RefreshDualSense();
     }
     void RemoveDualSense(nint handle) {
-        if (deviceNames.Remove(handle, out string? removed)) dualSense.Remove(removed);
+        if (!deviceNames.Remove(handle, out string? path)) return;
+        // Windows can briefly expose the old and new handles for the same HID path.
+        if (!deviceNames.Values.Contains(path, StringComparer.OrdinalIgnoreCase)) {
+            dualSense.Remove(path);
+        } else if (dualSense[path] is { } known && known.ReportHandle == handle) {
+            dualSense[path] = known with { Pad = new(), ReportHandle = 0 };
+        }
     }
     void AddDualSense(RawInputPads.Device device) {
-        if (deviceNames.TryGetValue(device.Handle, out string? previous) && previous != device.Path)
+        if (deviceNames.TryGetValue(device.Handle, out string? previous) &&
+            !StringComparer.OrdinalIgnoreCase.Equals(previous, device.Path))
             RemoveDualSense(device.Handle);
         deviceNames[device.Handle] = device.Path;
         if (!dualSense.ContainsKey(device.Path))
@@ -91,8 +98,8 @@ public sealed partial class Controller : IDisposable {
     }
     void RefreshDualSense() {
         if (discoverPads() is not { } snapshot) return;
-        foreach (var handle in deviceNames.Keys.Where(h => !snapshot.Handles.Contains(h)).ToArray()) RemoveDualSense(handle);
         foreach (var device in snapshot.Pads) AddDualSense(device);
+        foreach (var handle in deviceNames.Keys.Where(h => !snapshot.Handles.Contains(h)).ToArray()) RemoveDualSense(handle);
     }
     bool IsSupported(nint device) {
         if (deviceNames.ContainsKey(device)) return true;
@@ -138,7 +145,7 @@ public sealed partial class Controller : IDisposable {
         Reports++;
         // USB input is always report 0x01 at exactly 64 bytes; any other accepted report is Bluetooth.
         Transport = bytes[0] == 1 && bytes.Length == 64 ? "USB" : "Bluetooth";
-        dualSense[path] = known with { Pad = pad, Transport = Transport };
+        dualSense[path] = known with { Pad = pad, Transport = Transport, ReportHandle = device };
         return true;
     }
     // Input report layouts documented by SDL's PS4 and PS5 HID drivers. Light output uses

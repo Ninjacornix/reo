@@ -44,6 +44,9 @@ public sealed partial class Settings {
     public bool AsyncVif { get; set; } = true;
     // Earlier "60 FPS gameplay" checkbox; read only to carry its choice into FpsCap.
     public bool GameRate60 { get; set; }
+    // Issue #130: the player chose to run without a Vulkan driver, drawing with the
+    // processor at a small fraction of normal speed.
+    public bool SoftwareRendering { get; set; }
     // Legacy preference: true follows the probe, false preserves CPU decoding.
     public bool GpuMovies { get; set; } = true;
     // Set only by an explicit checkbox change. Null preserves the legacy default.
