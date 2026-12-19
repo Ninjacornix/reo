@@ -7,6 +7,7 @@
 #endif
 #include "runtime/gs/internal_resolution.h"
 #include "runtime/gs/frame_pacing.h"
+#include "runtime/gs/scanout_backlog.h"
 #include "runtime/gs/performance.h"
 #include "shader_location.hpp"
 #include "parent_first_entry.h"
@@ -107,7 +108,7 @@ class ParallelBackend final : public Backend, private SignalInterface {
     reo_gpu_present::ResidentOwnerImages displayImages_;
     reo::performance::FrameTrace frameTrace_;
     uint64_t staleScanouts_ = 0;
-    unsigned consecutiveStale_ = 0;
+    reo::graphics::ScanoutBacklog backlog_;
     std::array<uint64_t, 2> lastScanoutMode_{};
     bool lastScanoutProgressive_ = false;
     uint64_t normalDownloads_ = 0, outputReadbacks_ = 0;
@@ -720,7 +721,7 @@ class ParallelBackend final : public Backend, private SignalInterface {
             std::fprintf(stderr, "[GS-PRESENT-PACING] retired_stale=%llu\n",
                 static_cast<unsigned long long>(staleScanouts_));
         staleScanouts_ = 0;
-        consecutiveStale_ = 0;
+        backlog_ = {};
         lastScanoutProgressive_ = false;
         reo_parent_natural::setActualFirstEntryEnrollmentRequested(false);
         retireMovieOwner();
@@ -776,7 +777,7 @@ class ParallelBackend final : public Backend, private SignalInterface {
     void reset() override {
         ThreadIndexScope threadIndex;
         requireLive();
-        consecutiveStale_ = 0;
+        backlog_ = {};
         lastScanoutProgressive_ = false;
         if (residentGeometry_ && !residentResetReady_)
             throw std::runtime_error("GS reset lacks real resident retirement/epoch preparation");
@@ -1046,7 +1047,7 @@ class ParallelBackend final : public Backend, private SignalInterface {
             const char* value = std::getenv("REO_SKIP_STALE_SCANOUT");
             return !value || std::strcmp(value, "0") != 0;
         }();
-        if (pace && config_.currentVsyncTick && consecutiveStale_ < 2 &&
+        if (pace && config_.currentVsyncTick && backlog_.canRetire() &&
             lastScanoutProgressive_ && lastScanoutMode_[0] == capture.registers[1] &&
             lastScanoutMode_[1] == capture.registers[2] &&
             !capture.forceHostReadback && !(capture.registers[13] & 1u) &&
@@ -1054,15 +1055,15 @@ class ParallelBackend final : public Backend, private SignalInterface {
               config_.diagnosticOutputRequested(capture.tick)) &&
             gs_->vsync_can_skip(info)) {
             const uint64_t now = config_.currentVsyncTick();
-            if (now > capture.tick && now - capture.tick > 3) {
+            if (backlog_.retire(now, capture.tick)) {
                 ++staleScanouts_;
-                ++consecutiveStale_;
                 // An empty frame means this marker has no new host picture.
                 // The worker keeps its last publication while retiring the marker.
                 return {};
             }
+        } else {
+            backlog_ = {};
         }
-        consecutiveStale_ = 0;
         auto scanout = gs_->vsync(info);
         lastScanoutProgressive_ = scanout.image && !scanout.interlaced;
         lastScanoutMode_ = {capture.registers[1], capture.registers[2]};
