@@ -5,6 +5,9 @@
 - Camera mode choice (Controls > Camera): Fixed (original angles), Third person or First person in one selector, replacing the modern camera on/off switch and starting-view box. Existing settings keep their choice.
 - Online improvements from igorgum/reo: full character select in online rooms, enemies drawn and animated like the room owner's, instantaneous door transitions, faster network menus, item pickup, memory card and intro skip.
 - Releases can be published from **Actions > Prepare Windows release > Run workflow** with *publish* ticked; the game kits can be reused from another repository's release (`inputs_repository`).
+- Native Linux build of File #1 (x86-64, Vulkan through X11/XWayland): choose your ISO and press **Build game** on the Play tab, or run `tools/linux/build.py --iso ...`. Keyboard and gamepads use the launcher's bindings. See [docs/LINUX.md](docs/LINUX.md).
+- Fix the game hanging on exit on Linux (the CD worker's condition variable was destroyed while still in use).
+- Fix the network sync sources colliding in merged (unity) compile batches, and the Linux/macOS presenters calling the SMAA pass with the old argument list.
 
 ## v1.0.21-rc1 prerelease - 2026-11-18
 
