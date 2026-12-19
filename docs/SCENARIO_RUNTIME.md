@@ -585,9 +585,7 @@ added to the repository.
 ### Presentation backpressure mitigation
 
 The renderer now retires obsolete progressive display markers when they are
-more than three host VBlanks behind the live clock, or three behind after
-the previous eligible marker was two behind. A steady two- or three-tick
-offset alone does not trigger retirement. It submits all preceding
+more than three host VBlanks behind the live clock. It submits all preceding
 guest GS work and preserves every GIF packet, DMA and synchronization event.
 It omits the stale circuit merge and host post-processing/presentation, keeping
 the last immutable published picture until a new picture is ready. An intentional
