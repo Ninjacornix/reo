@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Camera mode choice (Controls > Camera): Fixed (original angles), Third person or First person in one selector, replacing the modern camera on/off switch and starting-view box. Existing settings keep their choice.
+- Online improvements from igorgum/reo: full character select in online rooms, enemies drawn and animated like the room owner's, instantaneous door transitions, faster network menus, item pickup, memory card and intro skip.
+- Releases can be published from **Actions > Prepare Windows release > Run workflow** with *publish* ticked; the game kits can be reused from another repository's release (`inputs_repository`).
+
 ## v1.0.21-rc1 prerelease - 2026-11-18
 
 - Add a modern camera for both games (Controls > Modern camera): an over-the-shoulder third-person view and a first-person view (L3 or Z switches), mouse look and right-stick look, camera-relative movement, aiming from where the camera looks with a crosshair, a camera shoulder setting (right or left) and smooth 60 fps camera motion. The camera stays inside rooms (walls, floor and ceiling). The original fixed cameras remain the default.
