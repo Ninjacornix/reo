@@ -4,6 +4,9 @@
 #ifdef REO_PLATFORM_MACOS
 #include "macos_input.h"
 #endif
+#ifdef REO_PLATFORM_LINUX
+#include "linux_input.h"
+#endif
 
 #ifdef REO_PLATFORM_WINDOWS
 #include <windows.h>
@@ -31,6 +34,8 @@ bool Input::init() {
 
 #ifdef REO_PLATFORM_MACOS
     printf("[INPUT] Initialized (GameController + macOS keyboard)\n");
+#elif defined(REO_PLATFORM_LINUX)
+    printf("[INPUT] Initialized (GLFW gamepad + keyboard)\n");
 #else
     printf("[INPUT] Initialized (XInput + keyboard)\n");
 #endif
@@ -92,6 +97,11 @@ void Input::update() {
         m_pads[i] = macos_input::read(i);
     return;
 #endif
+#ifdef REO_PLATFORM_LINUX
+    for (int i = 0; i < 2; ++i)
+        m_pads[i] = linux_input::read(i);
+    return;
+#endif
 #ifdef REO_PLATFORM_WINDOWS
     for (int i = 0; i < 2; i++) {
         if (m_xinput_connected[i]) {
@@ -109,6 +119,8 @@ void Input::update_controllers_only() {
         update_xinput(i);
 #elif defined(REO_PLATFORM_MACOS)
         m_pads[i] = macos_input::read(i, false);
+#elif defined(REO_PLATFORM_LINUX)
+        m_pads[i] = linux_input::read(i, false);
 #endif
     }
 }
