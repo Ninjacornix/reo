@@ -1,5 +1,12 @@
 # Dependency patches
 
+Patch `0138` gives the Linux resident GPU presenter the X11 window. On Linux,
+raylib's `GetWindowHandle()` returns the `GLFWwindow` pointer rather than a
+native handle, so `ps2PresentationWindow` converts it with `glfwGetX11Window`
+before it is published as the presentation target. Windows and macOS are
+unchanged. The complete 137-patch series reapplies at the recorded pin. A
+rebuilt runtime is required.
+
 Patch `0134` makes VU0 macro-mode float results saturate like the PS2 (issue #127).
 VMUL/VADD/VSUB/VMADD (and their ACC, broadcast, Q and I forms through the shared
 `PS2_V*` macros), OPMUL, vector VDIV, and the Q results of VSQRT/VRSQRT/VDIV turn
