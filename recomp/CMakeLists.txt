@@ -136,7 +136,7 @@ if(REO_BUILD_GPU_GS)
 
         get_filename_component(_stem "${_entry}" NAME)
 
-        if(APPLE)
+        if(NOT WIN32)
             list(APPEND _reo_gpu_libraries "${REO_PARALLEL_GS_BUILD}/parallel-gs/${_part}/lib${_stem}.a")
         else()
             list(APPEND _reo_gpu_libraries "${REO_PARALLEL_GS_BUILD}/parallel-gs/${_part}/Release/${_stem}.lib")
@@ -411,6 +411,8 @@ set(PS2RECOMP_LIBS
 
 if(APPLE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ReoMacOS.cmake")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ReoLinux.cmake")
 endif()
 
 if(WIN32)
@@ -911,14 +913,16 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
 
     target_link_libraries(${TARGET_NAME} PRIVATE ${PS2RECOMP_LIBS})
-    if(APPLE)
+    if(NOT WIN32)
         target_compile_options(${TARGET_NAME} PRIVATE -O2 -ffp-contract=off)
-        target_include_directories(${TARGET_NAME} PRIVATE "${PS2RECOMP_BUILD}/_deps/sse2neon-src")
-        target_compile_definitions(${TARGET_NAME} PRIVATE USE_SSE2NEON)
         target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/netcnf_profile.cpp")
         target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/snap_iop_transport.cpp")
         set_property(SOURCE overrides/reo_hw_bridge.cpp TARGET_DIRECTORY ${TARGET_NAME}
             APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
+    endif()
+    if(APPLE)
+        target_include_directories(${TARGET_NAME} PRIVATE "${PS2RECOMP_BUILD}/_deps/sse2neon-src")
+        target_compile_definitions(${TARGET_NAME} PRIVATE USE_SSE2NEON)
     endif()
 
     if(REO_BUILD_GPU_PARENT_NATURAL_HOOKS AND GAME_DEFINE STREQUAL "REO_GAME_FILE1")
@@ -951,8 +955,6 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
         set_property(SOURCE reo_bootstrap.cpp TARGET_DIRECTORY ${TARGET_NAME}
 
             APPEND PROPERTY COMPILE_DEFINITIONS REO_HAVE_PARALLEL_GS=1)
-
-        if(WIN32 OR APPLE)
 
         reo_require_vulkan_shader_tools()
         set(_present_source "${CMAKE_CURRENT_SOURCE_DIR}/../tools/parallel_gs_backend")
@@ -994,8 +996,6 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
             COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${TARGET_NAME}>/reo-gpu-present"
 
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_present_modules} "$<TARGET_FILE_DIR:${TARGET_NAME}>/reo-gpu-present")
-
-        endif()
 
         target_link_libraries(${TARGET_NAME} PRIVATE ${_reo_gpu_libraries})
         if(WIN32)
