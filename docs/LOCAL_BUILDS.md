@@ -208,6 +208,17 @@ built game. The game window and its Vulkan swapchain use X11, so Wayland desktop
 through Xwayland. Saves use `$XDG_DATA_HOME/OutbreakRecomp/memory-cards/default/data`
 (by default under `~/.local/share`). This is a developer build, not a Linux release.
 
+To join an openSNAP server (see [network/server/README.md](../network/server/README.md)),
+give its IPv4 address and a player name. As the launcher does, the script writes the network
+profile marker on the memory card and answers the game's automatic sign-in: it registers the
+account on the server's sign-up page (TCP 10128, or `--signup-port`) and keeps the password
+in Secret Service through `secret-tool`, under the entry the launcher uses on Linux. On the
+PC that runs the server, add `--coop-local-server`.
+
+```sh
+python3 tools/linux/play.py --coop-host 192.168.1.20 --coop-username Kevin_1
+```
+
 ## Publication checks
 
 Run `python tools/publication_audit.py --history`. This rejects known excluded
