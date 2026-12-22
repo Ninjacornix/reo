@@ -45,6 +45,8 @@ struct Request {
 inline std::mutex mutex;
 inline std::condition_variable wake;
 inline std::deque<Request> queue;
+inline bool stopping = false;
+inline std::thread worker_thread;
 inline std::once_flag started;
 inline std::atomic<unsigned> logged{0};
 
@@ -94,7 +96,9 @@ inline void worker() {
         Request request{};
         {
             std::unique_lock<std::mutex> lock(mutex);
-            wake.wait(lock, [] { return !queue.empty(); });
+            wake.wait(lock, [] { return stopping || !queue.empty(); });
+            if (stopping)
+                return;
             request = queue.front();
             queue.pop_front();
         }
@@ -105,6 +109,19 @@ inline void worker() {
         } catch (...) {
         }
     }
+}
+
+// After PS2Runtime::run(): requests still queued are dropped (their callbacks need a running
+// runtime) and the worker is joined. It must not stay blocked on `wake` until static
+// destruction: glibc's pthread_cond_destroy waits for that waiter, so exit never returns.
+inline void finish() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        stopping = true;
+    }
+    wake.notify_all();
+    if (worker_thread.joinable())
+        worker_thread.join();
 }
 
 // Bound at 0x1179E8 (SifCallRpc). Delegates everything except File #1's sceCdRead.
@@ -126,7 +143,7 @@ inline void sifCallRpc(uint8_t* rdram, R5900Context* context, PS2Runtime* runtim
     put(client + 16, 1u);
     put(client + 28, callback);
     put(client + 32, request.end_param);
-    std::call_once(started, [] { std::thread(worker).detach(); });
+    std::call_once(started, [] { worker_thread = std::thread(worker); });
     {
         std::lock_guard<std::mutex> lock(mutex);
         queue.push_back(request);
