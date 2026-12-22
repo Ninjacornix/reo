@@ -9,11 +9,17 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+# Record keys written by tools/linux/build.py and the ELF in each extracted disc.
+GAMES = {
+    "file1": (("executable", "data", "iso"), "SLUS_207.65"),
+    "file2": (("file2Executable", "file2Data", "file2Iso"), "SLUS_209.84"),
+}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=ROOT / "build-linux")
+    parser.add_argument("--game", choices=("file1", "file2"), default="file1")
     parser.add_argument("--route", choices=("title", "main-menu", "scenario", "character", "gameplay"),
                         help="Optional development-only automatic controller route")
     args = parser.parse_args()
@@ -22,8 +28,11 @@ def main():
     if not os.environ.get("DISPLAY"):
         parser.error("The game window and its Vulkan swapchain use X11; run it in an X11 or Xwayland session")
     record = json.loads((args.build.resolve() / "linux-build.json").read_text())
-    executable, disc, iso = (Path(record[key]) for key in ("executable", "data", "iso"))
-    for path in (executable, disc / "SLUS_207.65", iso):
+    keys, name = GAMES[args.game]
+    if keys[0] not in record:
+        parser.error(f"No {args.game} build recorded; run tools/linux/build.py --game {args.game}")
+    executable, disc, iso = (Path(record[key]) for key in keys)
+    for path in (executable, disc / name, iso):
         if not path.is_file():
             raise FileNotFoundError(path)
     home = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "OutbreakRecomp"
@@ -45,7 +54,7 @@ def main():
     if args.route:
         environment["REO_TEST_ROUTE"] = args.route
     # Saves and runtime output are outside the replaceable build directory.
-    return subprocess.call([str(executable), "--game", "file1", "--elf", str(disc / "SLUS_207.65"),
+    return subprocess.call([str(executable), "--game", args.game, "--elf", str(disc / name),
                             "--data", str(disc)], cwd=home, env=environment)
 
 

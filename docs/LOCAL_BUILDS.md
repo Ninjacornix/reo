@@ -194,10 +194,19 @@ python3 tools/linux/build.py --iso "iso/Resident Evil - Outbreak (v2.00).iso" --
 python3 tools/linux/play.py
 ```
 
-`build-linux/linux-build.json` records the ISO, extracted data and executable. The game
-window and its Vulkan swapchain use X11, so Wayland desktops run it through Xwayland.
-Saves use `$XDG_DATA_HOME/OutbreakRecomp/memory-cards/default/data` (by default under
-`~/.local/share`). This is a developer build, not a Linux release.
+File #2 (NTSC-U v1.05, SLUS-20984) builds from its own ISO in the private workspace
+`build-linux/file2/`, as `tools/macos/build.py --game file2` does on a Mac (see
+[MACOS.md](MACOS.md)); File #1's generated files are untouched. It also needs `rsync`.
+
+```sh
+python3 tools/linux/build.py --game file2 --iso "iso/Resident Evil - Outbreak - File #2.iso" --jobs 8
+python3 tools/linux/play.py --game file2
+```
+
+`build-linux/linux-build.json` records the ISO, extracted data and executable of each
+built game. The game window and its Vulkan swapchain use X11, so Wayland desktops run it
+through Xwayland. Saves use `$XDG_DATA_HOME/OutbreakRecomp/memory-cards/default/data`
+(by default under `~/.local/share`). This is a developer build, not a Linux release.
 
 ## Publication checks
 
