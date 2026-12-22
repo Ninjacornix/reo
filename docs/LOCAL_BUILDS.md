@@ -181,6 +181,33 @@ would be a separate compatibility target, not evidence of a native Linux port.
 No Linux download should be offered until the same installation and room-route
 checks pass on Linux hardware.
 
+For development on x86-64 Linux, `tools/linux/build.py` builds File #1 the way
+`tools/macos/build.py` does on a Mac: pinned dependencies with the published patches,
+the GPU drawing controls, local game/overlay/VU generation and
+`build-linux/game/recomp/reo_recomp`. It needs Python 3.11+, Git, CMake, Ninja,
+Clang with lld, `glslangValidator`, `spirv-val`, the Vulkan headers and loader, and the
+X11/OpenGL development libraries used by raylib. Clang is required: PS2Recomp builds its
+runtime with IPO, and the game links that LLVM bitcode with lld.
+
+```sh
+python3 tools/linux/build.py --iso "iso/Resident Evil - Outbreak (v2.00).iso" --jobs 8
+python3 tools/linux/play.py
+```
+
+File #2 (NTSC-U v1.05, SLUS-20984) builds from its own ISO in the private workspace
+`build-linux/file2/`, as `tools/macos/build.py --game file2` does on a Mac (see
+[MACOS.md](MACOS.md)); File #1's generated files are untouched. It also needs `rsync`.
+
+```sh
+python3 tools/linux/build.py --game file2 --iso "iso/Resident Evil - Outbreak - File #2.iso" --jobs 8
+python3 tools/linux/play.py --game file2
+```
+
+`build-linux/linux-build.json` records the ISO, extracted data and executable of each
+built game. The game window and its Vulkan swapchain use X11, so Wayland desktops run it
+through Xwayland. Saves use `$XDG_DATA_HOME/OutbreakRecomp/memory-cards/default/data`
+(by default under `~/.local/share`). This is a developer build, not a Linux release.
+
 ## Publication checks
 
 Run `python tools/publication_audit.py --history`. This rejects known excluded
