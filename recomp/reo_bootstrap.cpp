@@ -1728,6 +1728,8 @@ int main(int argc, char* argv[]) {
 
 #if defined(REO_BUILD_NATIVE_RESOURCE_OWNER)
     reo_cd_async::finish(runtime);
+#else
+    reo_cd_async::finish();
 #endif
 
     if (const char* stats = std::getenv("REO_GS_TRI_BATCH_STATS"); stats && std::atoi(stats) != 0) {
