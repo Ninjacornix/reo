@@ -2,12 +2,21 @@
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <fstream>
+#include <linux/input.h>
 #include <mutex>
 #include <string>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 namespace reo::linux_input {
 namespace {
@@ -15,6 +24,7 @@ std::mutex mutex;
 std::array<DualShock2State, 2> controllers{};
 DualShock2State keyboard{};
 bool focused = false;
+std::atomic<uint32_t> motors{0};
 constexpr float triggerThreshold = .12f;
 constexpr PS2Button pressureButtons[12] = {PS2_RIGHT,    PS2_LEFT,   PS2_UP,    PS2_DOWN,
                                            PS2_TRIANGLE, PS2_CIRCLE, PS2_CROSS, PS2_SQUARE,
@@ -49,6 +59,7 @@ struct Configuration {
     bool swapSticks = false, invertRightY = false;
     float deadzone = .15f;
     int device = -1; // -1 auto, -2 keyboard, otherwise gamepad index.
+    bool rumble = true;
     Configuration() {
         auto parse = [](const char* name, auto& result, int maximum) {
             const char* value = std::getenv(name);
@@ -81,6 +92,8 @@ struct Configuration {
             else if (std::strcmp(value, "auto") != 0)
                 device = std::clamp(std::atoi(value), 0, 3);
         }
+        if (const char* value = std::getenv("REO_LINUX_RUMBLE"))
+            rumble = *value != '0';
     }
 };
 const Configuration& config() {
@@ -99,10 +112,10 @@ void logConfiguration() {
     const auto& c = config();
     std::fprintf(stderr,
                  "[INPUT-LINUX] keys=%s camera=%s mapping=%s deadzone=%d swapSticks=%d "
-                 "invertRightY=%d device=%d\n",
+                 "invertRightY=%d device=%d rumble=%d\n",
                  join(c.key).c_str(), join(c.camera).c_str(), join(c.mapping).c_str(),
                  int(std::lround(c.deadzone * 100)), int(c.swapSticks), int(c.invertRightY),
-                 c.device);
+                 c.device, int(c.rumble));
 }
 
 DualShock2State remap(const DualShock2State& source) {
@@ -184,6 +197,156 @@ DualShock2State keyboardPad(GLFWwindow* window) {
     digitalPressure(pad, 12);
     return pad;
 }
+
+std::string firstLine(const std::string& path) {
+    std::ifstream file(path);
+    std::string line;
+    std::getline(file, line);
+    return line;
+}
+
+// The GUID GLFW gives an evdev joystick (linux_joystick.c, SDL 2.0.5+ layout), rebuilt from the
+// node's sysfs entry: GLFW does not expose the path of the node it reads.
+std::string sysfsGuid(const std::string& device, const std::string& name) {
+    auto id = [&device](const char* field) {
+        return unsigned(std::strtoul(firstLine(device + "/id/" + field).c_str(), nullptr, 16));
+    };
+    const unsigned bus = id("bustype"), vendor = id("vendor"), product = id("product"),
+                   version = id("version");
+    char guid[33];
+    if (vendor && product && version) {
+        std::snprintf(guid, sizeof(guid), "%02x%02x0000%02x%02x0000%02x%02x0000%02x%02x0000",
+                      bus & 0xff, bus >> 8, vendor & 0xff, vendor >> 8, product & 0xff,
+                      product >> 8, version & 0xff, version >> 8);
+        return guid;
+    }
+    // Without an id GLFW puts the first 11 bytes of the name after the bus.
+    char* out = guid + std::snprintf(guid, sizeof(guid), "%02x%02x0000", bus & 0xff, bus >> 8);
+    for (size_t i = 0; i < 11; ++i)
+        out += std::snprintf(out, 3, "%02x", i < name.size() ? unsigned(uint8_t(name[i])) : 0u);
+    std::snprintf(out, 3, "00");
+    return guid;
+}
+
+// The evdev node of GLFW joystick jid: the one with the same GUID and name. Identical pads are
+// told apart by rank, in the order GLFW enumerates /dev/input at startup.
+std::string evdevNode(int jid) {
+    const char* guid = glfwGetJoystickGUID(jid);
+    const char* name = glfwGetJoystickName(jid);
+    if (!guid || !name)
+        return {};
+    int rank = 0;
+    for (int other = GLFW_JOYSTICK_1; other < jid; ++other) {
+        const char* otherGuid = glfwGetJoystickGUID(other);
+        const char* otherName = glfwGetJoystickName(other);
+        rank += otherGuid && otherName && !std::strcmp(otherGuid, guid) &&
+                !std::strcmp(otherName, name);
+    }
+    DIR* dir = opendir("/dev/input");
+    if (!dir)
+        return {};
+    std::string node;
+    while (const dirent* entry = readdir(dir)) {
+        if (std::strncmp(entry->d_name, "event", 5) != 0)
+            continue;
+        const std::string device = std::string("/sys/class/input/") + entry->d_name + "/device";
+        const std::string deviceName = firstLine(device + "/name");
+        if (deviceName == name && sysfsGuid(device, deviceName) == guid && rank-- == 0) {
+            node = std::string("/dev/input/") + entry->d_name;
+            break;
+        }
+    }
+    closedir(dir);
+    return node;
+}
+
+// Plays the game's motors on the evdev node of the port 0 gamepad, as macOS does on its first
+// controller. The effect is finite and refreshed while a motor runs, so a stalled window thread
+// stops it. Window thread only.
+class Rumble {
+  public:
+    void update(int jid, uint32_t value) {
+        if (jid != joystick)
+            select(jid);
+        if (fd < 0 || (value == sent && (!value || Clock::now() - last < refresh)))
+            return;
+        if (!play(value)) {
+            std::fprintf(stderr, "[INPUT-LINUX] rumble stopped on %s: %s\n", node.c_str(),
+                         std::strerror(errno));
+            release();
+        }
+    }
+
+  private:
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto refresh = std::chrono::milliseconds(100);
+    static constexpr uint16_t lengthMs = 200;
+    int joystick = -1, fd = -1;
+    int16_t effect = -1;
+    uint32_t sent = 0;
+    Clock::time_point last{};
+    std::string node;
+
+    void release() {
+        // Closing the node erases the effect, which stops it.
+        if (fd >= 0)
+            close(fd);
+        fd = -1;
+        effect = -1;
+        sent = 0;
+    }
+
+    void select(int jid) {
+        release();
+        joystick = jid;
+        if (jid < 0)
+            return;
+        const char* name = glfwGetJoystickName(jid);
+        node = evdevNode(jid);
+        const char* reason = nullptr;
+        uint8_t ff[(FF_CNT + 7) / 8] = {};
+        if (node.empty())
+            reason = "no evdev node";
+        else if ((fd = open(node.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
+            reason = std::strerror(errno);
+        else if (ioctl(fd, EVIOCGBIT(EV_FF, sizeof(ff)), ff) < 0 ||
+                 !(ff[FF_RUMBLE / 8] & (1 << FF_RUMBLE % 8))) {
+            reason = "no FF_RUMBLE";
+            release();
+        }
+        if (reason)
+            std::fprintf(stderr, "[INPUT-LINUX] rumble unavailable for %s (%s): %s\n",
+                         name ? name : "?", node.empty() ? "-" : node.c_str(), reason);
+        else
+            std::fprintf(stderr, "[INPUT-LINUX] rumble on %s (%s)\n", node.c_str(), name);
+    }
+
+    bool play(uint32_t value) {
+        if (value && value != sent) {
+            ff_effect upload{};
+            upload.type = FF_RUMBLE;
+            upload.id = effect;
+            // The large motor is the strong one, the small motor the weak one.
+            upload.u.rumble.strong_magnitude = uint16_t(value);
+            upload.u.rumble.weak_magnitude = uint16_t(value >> 16);
+            upload.replay.length = lengthMs;
+            if (ioctl(fd, EVIOCSFF, &upload) < 0)
+                return false;
+            effect = upload.id;
+        }
+        if (effect >= 0) {
+            input_event event{};
+            event.type = EV_FF;
+            event.code = uint16_t(effect);
+            event.value = value != 0;
+            if (write(fd, &event, sizeof(event)) != ssize_t(sizeof(event)))
+                return false;
+        }
+        sent = value;
+        last = Clock::now();
+        return true;
+    }
+};
 } // namespace
 
 void capture(void* glfwWindow) {
@@ -197,6 +360,7 @@ void capture(void* glfwWindow) {
         pad.reset();
     std::array<int, 4> found{};
     unsigned count = 0, port = 0;
+    int primary = -1;
     for (int jid = GLFW_JOYSTICK_1; jid <= GLFW_JOYSTICK_LAST; ++jid) {
         GLFWgamepadstate state;
         if (!glfwJoystickIsGamepad(jid) || !glfwGetGamepadState(jid, &state))
@@ -204,11 +368,17 @@ void capture(void* glfwWindow) {
         const unsigned index = count++;
         if (index < found.size())
             found[index] = jid;
-        if (!active || device == -2 || (device >= 0 && index != unsigned(device)) ||
-            port >= pads.size())
+        if (device == -2 || (device >= 0 && index != unsigned(device)) || port >= pads.size())
             continue;
-        pads[port++] = gamepad(state);
+        if (port == 0)
+            primary = jid;
+        if (active)
+            pads[port] = gamepad(state);
+        ++port;
     }
+    static Rumble rumble;
+    rumble.update(config().rumble ? primary : -1,
+                  active ? motors.load(std::memory_order_relaxed) : 0);
     {
         // Log gamepad visibility and focus changes so "connected but ignored" is diagnosable.
         static unsigned lastCount = ~0u;
@@ -252,6 +422,10 @@ DualShock2State read(int port, bool includeKeyboard) {
             result.right_y = keyboard.right_y;
     }
     return result;
+}
+
+void rumble(uint32_t value) {
+    motors.store(value, std::memory_order_relaxed);
 }
 } // namespace reo::linux_input
 
