@@ -33,11 +33,12 @@ static class PlatformPathsTests {
                               "Native fixture; never executed.");
             File.WriteAllText(Path.Combine(nativeFolder, "native-file2"),
                               "Native fixture; never executed.");
-            File.WriteAllText(Path.Combine(nativeFolder, OperatingSystem.IsMacOS()
-                                                             ? "macos-build.json"
-                                                             : "native-build.json"),
-                              JsonSerializer.Serialize(new { executable = "native-file1",
-                                                             file2Executable = "native-file2" }));
+            File.WriteAllText(
+                Path.Combine(nativeFolder, OperatingSystem.IsMacOS()   ? "macos-build.json"
+                                           : OperatingSystem.IsLinux() ? "linux-build.json"
+                                                                       : "native-build.json"),
+                JsonSerializer.Serialize(
+                    new { executable = "native-file1", file2Executable = "native-file2" }));
             check(AppLayout.Native(root, "file1") == Path.Combine(nativeFolder, "native-file1") &&
                       AppLayout.Native(root, "file2") == Path.Combine(nativeFolder, "native-file2"),
                   "Native build records retain their executable paths");

@@ -20,7 +20,7 @@ public static class PlatformPaths {
         return start;
     }
     public static Dictionary<string,string>? NativeRecord(string root) {
-        foreach (string path in new[]{Path.Combine(AppContext.BaseDirectory,"native-build.json"),Path.Combine(root,OperatingSystem.IsMacOS()?"build-macos":"build-"+Platform,OperatingSystem.IsMacOS()?"macos-build.json":"native-build.json")}) {
+        foreach (string path in new[]{Path.Combine(AppContext.BaseDirectory,"native-build.json"),Path.Combine(root,OperatingSystem.IsMacOS()?"build-macos":"build-"+Platform,OperatingSystem.IsMacOS()?"macos-build.json":OperatingSystem.IsLinux()?"linux-build.json":"native-build.json")}) {
             if (!File.Exists(path))continue;
             using var doc=JsonDocument.Parse(File.ReadAllText(path));
             var result=doc.RootElement.EnumerateObject().Where(p=>p.Value.ValueKind==JsonValueKind.String)
