@@ -2,6 +2,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Outbreak.Launcher;
 static class DiscImportTests {
@@ -241,5 +242,72 @@ static class DiscImportTests {
                   AppLayout.Work(home, "file1")
                       .StartsWith(Settings.Home, StringComparison.OrdinalIgnoreCase),
               "Packaged launcher runs outside source tree and writes in user data");
+
+        string owned = Path.Combine(home, "Development disc.iso");
+        File.WriteAllBytes(owned, image);
+        long Nanoseconds(FileInfo file) =>
+            (file.LastWriteTimeUtc.Ticks - DateTime.UnixEpoch.Ticks) * 100;
+        string Shared(string name, FileInfo source, long modified, string elfHash,
+                      string elfName = "SLUS_207.65") {
+            string folder = Path.Combine(home, "development-imports", name);
+            Directory.CreateDirectory(Path.Combine(folder, "data"));
+            File.WriteAllBytes(Path.Combine(folder, "data", elfName), elf);
+            File.WriteAllBytes(Path.Combine(folder, "data", "HELLO.BIN"), asset);
+            string Hash(byte[] bytes) =>
+                Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            File.WriteAllText(Path.Combine(folder, "import.json"), JsonSerializer.Serialize(new {
+                format = 1,
+                identity =
+                    new { source = source.FullName, bytes = source.Length, mtimeNs = modified },
+                elfSha256 = elfHash,
+                files = new[] { new { path = elfName, sha256 = Hash(elf) },
+                                new { path = "HELLO.BIN", sha256 = Hash(asset) } }
+            }));
+            return folder;
+        }
+        var developmentDisc = new FileInfo(owned);
+        long mtimeNs = Nanoseconds(developmentDisc);
+        string matching = Shared("matching", developmentDisc, mtimeNs, DiscImport.FirstElfSha256);
+        var development = new Settings { Iso = developmentDisc.FullName, ImportedFile1 = matching };
+        var receipt = DiscImport.Manifest(matching);
+        check(DiscImport.Ready(development, "file1") &&
+                  receipt is { Version : 1, Game : "file1" } &&
+                  receipt.Files.Select(f => f.Length)
+                      .SequenceEqual(new long[] { elf.Length, asset.Length }),
+              "A matching import_iso.py receipt makes the disc ready without importing it again");
+        development.ImportedFile1 =
+            Shared("modified", developmentDisc, mtimeNs + 1000, DiscImport.FirstElfSha256);
+        check(!DiscImport.Ready(development, "file1"),
+              "An import_iso.py receipt for a changed ISO still needs an import");
+        development.ImportedFile1 =
+            Shared("unsupported", developmentDisc, mtimeNs, new string('0', 64));
+        check(!DiscImport.Ready(development, "file1"),
+              "An import_iso.py receipt for an unsupported executable is not accepted");
+        check(DiscImport
+                      .Manifest(Shared("second", developmentDisc, mtimeNs,
+                                       DiscImport.SecondElfSha256, "SLUS_209.84"))
+                      ?.Game == "file2",
+              "An import_iso.py receipt names File #2 by its executable");
+
+        var ownedIso = new FileInfo(iso);
+        string selected = Shared("selected", ownedIso, Nanoseconds(ownedIso), expected);
+        string unused = Path.Combine(home, "unused-cache");
+        var launched =
+            DiscImport
+                .Ensure(iso, GameDefinition.First, expected, home: unused, existingImport: selected)
+                .GetAwaiter()
+                .GetResult();
+        check(launched.Reused && launched.Root == selected && !Directory.Exists(unused),
+              "Play reuses the selected import_iso.py import without extracting the disc");
+        string altered = Shared("altered", ownedIso, Nanoseconds(ownedIso), expected);
+        File.WriteAllBytes(Path.Combine(altered, "data", "SLUS_207.65"), changed);
+        var extracted =
+            DiscImport
+                .Ensure(iso, GameDefinition.First, expected,
+                        home: Path.Combine(home, "altered-cache"), existingImport: altered)
+                .GetAwaiter()
+                .GetResult();
+        check(!extracted.Reused && extracted.Root != altered,
+              "A selected import whose executable changed is extracted again");
     }
 }

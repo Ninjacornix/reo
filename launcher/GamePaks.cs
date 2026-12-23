@@ -32,7 +32,7 @@ public static class GamePaks {
     }
     internal static void Write(ZipArchive zip, string data, string game, List<OriginalAssetEntry> assets,
                                IProgress<ImportProgress>? progress, CancellationToken cancel) {
-        var imported = JsonSerializer.Deserialize<ImportManifest>(File.ReadAllText(Path.Combine(Path.GetDirectoryName(data)!, "import.json")))
+        var imported = DiscImport.Manifest(Path.GetDirectoryName(data)!)
             ?? throw new IOException("Missing imported disc manifest. Import the game again before exporting.");
         Require(imported.Game == game && imported.ElfSha256 == DiscImport.ExpectedElf(game), "Wrong imported game identity.");
         var files = new List<DataFile>(); long done = 0, total = imported.Files.Sum(f => f.Length);
@@ -231,5 +231,5 @@ public sealed partial class Settings {
     }
     public Task<ImportedDisc> PrepareGame(IProgress<ImportProgress>? progress, CancellationToken cancel) => UsesGamePak()
         ? GamePaks.Ensure(GetGameSource(), Game.Id, progress, cancel, existingImport: ImportFolder())
-        : DiscImport.Ensure(GetIso(), Game, DiscImport.ExpectedElf(Game.Id), progress, cancel);
+        : DiscImport.Ensure(GetIso(), Game, DiscImport.ExpectedElf(Game.Id), progress, cancel, existingImport: ImportFolder());
 }
