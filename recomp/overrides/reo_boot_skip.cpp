@@ -24,8 +24,13 @@
 // File #2: the boot sequence is 1483C0 with the same substates (panels 7..11
 // write the next panel id to 300A24, 12 waits for the completion word 300A68);
 // the title frontend is overlay id 2 at 58D000 with the splash 599A80 (identical)
-// and the movie 599B80 (same phases and fields; its first readiness wait is 150
-// updates instead of 20, so a latched skip shortens it too). Held pad: 300880.
+// and the movie 599B80 (same phases and fields; its first readiness wait gives
+// up after 150 updates instead of 20). Held pad: 300880.
+// A latched skip leaves that first wait alone: it already ends once the movie
+// reports ready (3974A0 returns 2), and ending it sooner starts the movie
+// before its ADX stream is prepared. Stream 0 then never plays again (silent
+// menus), and the scenario openings, which wait for it in 13A0A0, stay on a
+// black screen.
 // Automated launches act as if Start were held at each of these points, so
 // nobody has to press it:
 // - the launcher's automatic lobby, which signs in and connects to the server
@@ -61,14 +66,12 @@ constexpr uint32_t PadHeld = 0x300880, FrontendBase = 0x58D000;
 constexpr auto OriginalBoot = sub_001483C0_0x1483c0;
 constexpr auto OriginalSplash = o1_00599A80_0x599a80;
 constexpr auto OriginalMovie = o1_00599B80_0x599b80;
-constexpr bool ShortenFirstWait = true;
 #else
 constexpr uint32_t BootSequence = 0x1BC8F0, TitleSplash = 0x580010, TitleMovie = 0x580110;
 constexpr uint32_t PadHeld = 0x324300, FrontendBase = 0x570000;
 constexpr auto OriginalBoot = sub_001BC8F0_0x1bc8f0;
 constexpr auto OriginalSplash = o1_00580010_0x580010;
 constexpr auto OriginalMovie = o1_00580110_0x580110;
-constexpr bool ShortenFirstWait = false;
 #endif
 constexpr uint16_t StartButton = 0x8000;
 // 1BC8F0 task fields and substates.
@@ -156,8 +159,8 @@ void titleMovie(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
             latchSkip(rdram, context);
             report("title movie skip latched before its prompt");
         }
-        if ((phase == 2 || (ShortenFirstWait && phase == 1)) && skipLatched(rdram, context) &&
-            timer(rdram, context) > 1) setTimer(rdram, context, 1);
+        if (phase == 2 && skipLatched(rdram, context) && timer(rdram, context) > 1)
+            setTimer(rdram, context, 1);
         if (phase == 3 && (start || skipLatched(rdram, context)) && timer(rdram, context) > 1) {
             latchSkip(rdram, context);
             setTimer(rdram, context, 1);
