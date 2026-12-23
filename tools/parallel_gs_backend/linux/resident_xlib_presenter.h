@@ -126,6 +126,17 @@ class ResidentXlibPresenter {
             throw std::runtime_error(
                 "The existing graphics queue cannot present to this X11 window");
     }
+    // A frame that is not shown still returns a fence ordering the reuse of its source.
+    Vulkan::Fence skip(const Vulkan::ImageHandle& source) {
+        auto command = device_.request_command_buffer();
+        command->image_barrier(*source, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+                               VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT);
+        Vulkan::Fence complete;
+        device_.submit(command, &complete);
+        return complete;
+    }
 
   public:
     ResidentXlibPresenter(Vulkan::Device& device, const std::vector<uint32_t>& vertex,
@@ -280,8 +291,14 @@ class ResidentXlibPresenter {
         auto acquire = device_.request_legacy_semaphore();
         uint32_t index = 0;
         const auto& table = device_.get_device_table();
-        auto result = table.vkAcquireNextImageKHR(device_.get_device(), swapchain_, UINT64_MAX,
+        // Never wait for an image. Wayland compositors return the images of a window on a
+        // hidden workspace about once a second, and a FIFO wait would hold the GS thread, and
+        // the game waiting for its frames, until the window is shown again. A frame with no
+        // free image is skipped; NVIDIA reports VK_TIMEOUT for it even with a zero timeout.
+        auto result = table.vkAcquireNextImageKHR(device_.get_device(), swapchain_, 0,
                                                   acquire->get_semaphore(), VK_NULL_HANDLE, &index);
+        if (result == VK_NOT_READY || result == VK_TIMEOUT)
+            return skip(source);
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             if (retries >= 2)
                 throw std::runtime_error("Linux surface changed repeatedly during acquisition");
