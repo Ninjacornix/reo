@@ -1,9 +1,13 @@
 # Linux portable launcher
 
 This is an implementation in progress, not a playable Linux release. It does not
-run the Windows game through Wine and never installs a system compiler. The
-Windows launcher remains WPF; this frontend uses Qt Widgets and the same supported
-disc revision, source-generation metadata and runtime options.
+run the Windows game through Wine and never installs a system compiler. This is
+the earlier Qt Widgets frontend. The current launcher on Windows, macOS and Linux
+is the common Avalonia frontend in `launcher/desktop`, which replaced the WPF
+launcher; see [SHARED-LAUNCHER.md](../../docs/SHARED-LAUNCHER.md). Its Linux
+publish is a frontend build only, without the native game, SDL bridge or server
+payload. Both frontends accept the same supported disc revision. The AppImage
+packaging and Linux portable-kit verification below exist only in this frontend.
 
 Implemented:
 
