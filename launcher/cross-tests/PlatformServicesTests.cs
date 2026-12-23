@@ -38,6 +38,23 @@ static class PlatformServicesTests {
             try { await PlatformServices.PrepareFfmpeg(canceled.Token); }
             catch (OperationCanceledException) { stopped = true; }
             check(stopped, "Closing a video cancels converter preparation before any lookup or download");
+
+            if (OperatingSystem.IsLinux()) {
+                string exported = Path.Combine(root, "build", "server", "rc2-component", "source");
+                string python = Path.Combine(root, "build", "server", "openSNAP", ".venv", "bin", "python");
+                Directory.CreateDirectory(exported);
+                File.WriteAllText(Path.Combine(exported, "run.py"), "server fixture; never executed");
+                bool missing = false;
+                try { PlatformServices.Server(root); }
+                catch (IOException) { missing = true; }
+                check(missing, "Linux hosting reports the server runtime missing without the development environment");
+                Directory.CreateDirectory(Path.GetDirectoryName(python)!);
+                File.WriteAllText(python, "interpreter fixture; never executed");
+                var runner = PlatformServices.Server(root);
+                check(runner.Executable == python && runner.Source == exported &&
+                      runner.Prefix.SequenceEqual(["-u", Path.Combine(root, "network", "server", "worker.py"), "--server-worker"]),
+                      "Linux hosting uses the exported development server and its environment");
+            }
         } finally { Directory.Delete(root, true); }
     }
 }
