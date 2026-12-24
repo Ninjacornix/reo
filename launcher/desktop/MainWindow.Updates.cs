@@ -9,6 +9,8 @@ public partial class MainWindow {
     // RECOMPLAUNCHER=1; a self-update would fight it, so stay out of the way.
     static bool UpdatesManagedByRecompLauncher =>
         Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1";
+    // Releases carry a self-update package for Windows only; elsewhere the button opens the release page.
+    bool InstallsUpdates => OperatingSystem.IsWindows() && AppLayout.Packaged(root);
     bool UpdatesManagedElsewhere() {
         if (!UpdatesManagedByRecompLauncher) return false;
         UpdateButton.IsEnabled = false;
@@ -22,7 +24,7 @@ public partial class MainWindow {
             await CheckUpdates(false);
             return;
         }
-        if (!AppLayout.Packaged(root)) {
+        if (!InstallsUpdates) {
             Process.Start(new ProcessStartInfo(ReleasesUrl) { UseShellExecute = true });
             return;
         }
@@ -101,10 +103,12 @@ public partial class MainWindow {
                 if (!quiet)
                     Status.Text = $"No newer published {PlatformText.SystemName} release was found.";
             } else {
-                UpdateButton.Content = AppLayout.Packaged(root) ? "Install " + availableUpdate.Tag
+                UpdateButton.Content = InstallsUpdates ? "Install " + availableUpdate.Tag
                                                                 : "View " + availableUpdate.Tag;
                 UpdateState.Text = !AppLayout.Packaged(root)
                                        ? "Use a release package to install updates."
+                                   : !InstallsUpdates
+                                       ? "Download the new release to update."
                                    : availableUpdate.RequiresRebuild
                                        ? "Update available. The game is rebuilt once afterwards."
                                        : "Update available. Restarts launcher.";

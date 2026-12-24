@@ -98,7 +98,23 @@ UI-free Python server worker. Original disc files remain outside the app. Signin
 is local ad-hoc, not notarization. `--reuse-services` is only for an unchanged
 previously frozen service worker. See [Mac prerequisites](MACOS.md).
 
-The same frontend publishes for Windows and Linux:
+On x86-64 Linux, with both sealed build kits in `build-linux-kit/file1` and `file2` and the
+pinned archives in `build-linux-kit/archives` (see [LOCAL_BUILDS.md](LOCAL_BUILDS.md#linux)):
+
+```sh
+python3 tools/launcher/package.py --runtime linux-x64
+```
+
+Result: `build-launcher/package/RE-Outbreak-<version>-Linux-x64.tar.xz`, one portable folder
+with the .NET runtime, the controller bridge, both kits, licences and the project source.
+The bridge is built with the kit's Clang and sysroot and contains SDL2 (pinned, downloaded
+on first use). Files that both kits share are hard links, so they are stored once. Extract it
+anywhere and open `RE-Outbreak.desktop` or `Outbreak.Launcher`. Imports, compiled games, settings
+and memory cards stay in `$XDG_DATA_HOME/OutbreakRecomp`, outside the folder, so replacing the
+folder keeps them. The package has no server or FFmpeg: hosting is unavailable, and background
+videos need the system's FFmpeg. Packaging needs CMake, Ninja and a clean Git tree.
+
+The same frontend publishes alone for Windows and Linux:
 
 ```sh
 python3 tools/launcher/package.py --runtime win-x64 --publish-only
@@ -107,7 +123,7 @@ python3 tools/launcher/package.py --runtime linux-x64 --publish-only
 
 These outputs are frontend builds, not complete game distributions. Windows still
 needs the original controller proxy, native game/shaders and build/server kit;
-Linux needs its native game, SDL bridge and server payload. The new CI matrix
+the Linux publish has no SDL bridge or build kits. The new CI matrix
 runs each OS's common-core and UI checks and publishes review artifacts. This
 workflow also runs on `develop` and `main`.
 
