@@ -50,9 +50,11 @@ compilation, room gameplay, GPU presentation/movies, audio, save/load, controlle
 and Windows parity. No passing report has been produced yet.
 
 The Linux kit uses manifest format 1, `architecture: linux-x64`,
-`toolchain: portable-clang`, the same ELF SHA-256 as Windows, and a versioned
+`toolchain: portable-clang`, the same per-game ELF SHA-256 as Windows, and a versioned
 `runtimeAbi`. Its inventory must cover every compiler/runtime input and native
 `tools/ps2_recomp`, `tools/python/bin/python3` and `compile-plan-linux.json`.
+The plan's optional `game` is `file1` (the default) or `file2`; it selects the ELF
+SHA-256 and the `reo_recomp` or `reo_recomp_file2` output.
 The plan names its bundled `compiler` and `archiver` beneath `{kit}`. It otherwise
 uses the existing local plan's units/source groups, authored source replacements,
 independent library hashes, output copies and explicit compile/link flags. Do not

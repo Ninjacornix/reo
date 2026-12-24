@@ -48,7 +48,7 @@ static class PlatformPathsTests {
                     new { kitSha256 = new string('a', 64), file2KitSha256 = new string('b', 64) }));
             var packaged = Settings.Load(root);
             foreach (string game in new[] { "file1", "file2" }) {
-                if (!OperatingSystem.IsWindows()) {
+                if (OperatingSystem.IsMacOS()) {
                     check(packaged.GetExe(game) == Path.Combine(nativeFolder, "native-" + game),
                           game + " native package retains its shipped executable");
                     continue;
@@ -58,7 +58,7 @@ static class PlatformPathsTests {
                     packaged.GetExe(game) == expected &&
                         expected.StartsWith(Path.Combine(home, "local-games", game)),
                     game +
-                        " Windows package resolves the current kit in custom storage, overriding stale saved/native paths");
+                        " package resolves the current kit in custom storage, overriding stale saved/native paths");
                 check(!File.Exists(packaged.GetExe(game)),
                       game + " unbuilt package stays unavailable");
                 Directory.CreateDirectory(Path.GetDirectoryName(expected)!);
@@ -71,7 +71,7 @@ static class PlatformPathsTests {
             check(reopened.Exe == packaged.Exe && reopened.SecondExe == packaged.SecondExe &&
                       File.Exists(reopened.Exe) && File.Exists(reopened.SecondExe),
                   "Reopening a package retains both completed games");
-            if (OperatingSystem.IsWindows()) {
+            if (!OperatingSystem.IsMacOS()) {
                 File.WriteAllText(
                     Path.Combine(root, "distribution.json"),
                     JsonSerializer.Serialize(new { kitSha256 = new string('c', 64),

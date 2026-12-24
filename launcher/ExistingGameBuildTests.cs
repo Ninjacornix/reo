@@ -12,16 +12,11 @@ internal static class ExistingGameBuildTests {
                cache = Path.Combine(root, "cache");
         Directory.CreateDirectory(source);
         Directory.CreateDirectory(kitFolder);
-        string exe = Path.Combine(source, "reo_recomp.exe"),
+        string exe = Path.Combine(source, LocalGameBuild.ExecutableName()),
                elf = Path.Combine(root, "fixture.elf");
         string Sha(string file) =>
             Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))).ToLowerInvariant();
-        var pe = new byte[128];
-        BitConverter.GetBytes((ushort)0x5a4d).CopyTo(pe, 0);
-        BitConverter.GetBytes(64).CopyTo(pe, 60);
-        BitConverter.GetBytes(0x4550).CopyTo(pe, 64);
-        BitConverter.GetBytes((ushort)0x8664).CopyTo(pe, 68);
-        File.WriteAllBytes(exe, pe);
+        File.WriteAllBytes(exe, NativeGameFixture.Executable());
         File.WriteAllText(elf, "Synthetic disc input; no game data");
         Directory.CreateDirectory(Path.Combine(source, "shaders"));
         File.WriteAllText(Path.Combine(source, "shaders/fixture.spv"),
@@ -30,14 +25,14 @@ internal static class ExistingGameBuildTests {
                           "Synthetic companion, never executed");
         File.WriteAllText(Path.Combine(kitFolder, "tool.bin"), "Synthetic tool, never executed");
         var kit = new LocalBuildKit(
-            1, "fixture", "win-x64", Sha(elf),
+            1, "fixture", LocalGameBuild.KitArchitecture, Sha(elf),
             new[] { new BuildKitFile("tool.bin", Sha(Path.Combine(kitFolder, "tool.bin"))) },
             new[] { new LocalBuildStep("Never run", "tool.bin", new[] { "{output}" }) },
-            new[] { "reo_recomp.exe", "runtime.dll", "shaders/fixture.spv" });
+            new[] { LocalGameBuild.ExecutableName(), "runtime.dll", "shaders/fixture.spv" });
         string manifest = Path.Combine(kitFolder, LocalGameBuild.ManifestName);
         File.WriteAllText(manifest, JsonSerializer.Serialize(kit));
         var receipt = new LocalBuildReceipt(
-            1, Sha(manifest), kit.ElfSha256, "win-x64",
+            1, Sha(manifest), kit.ElfSha256, LocalGameBuild.KitArchitecture,
             kit.Outputs.Select(name => new BuildKitFile(name, Sha(Path.Combine(source, name))))
                 .ToArray());
         string record = Path.Combine(source, "local-build.json");

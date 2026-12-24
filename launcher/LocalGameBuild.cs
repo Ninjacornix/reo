@@ -21,6 +21,16 @@ public static partial class LocalGameBuild {
     public const string ManifestName = "build-kit.json";
     static readonly JsonSerializerOptions Json =
         new() { PropertyNameCaseInsensitive = true, WriteIndented = true };
+    // Windows and Linux packages carry a build kit; macOS packages ship the native game.
+    public static bool BuildsLocally(string root) => AppLayout.Packaged(root) &&
+        (OperatingSystem.IsWindows() || OperatingSystem.IsLinux());
+    internal static string KitArchitecture => OperatingSystem.IsLinux() ? "linux-x64" : "win-x64";
+    // A Linux kit names each game's executable; Windows kits use one name for both.
+    internal static string ExecutableName(string game = "file1") =>
+        !OperatingSystem.IsLinux() ? "reo_recomp.exe" : game == "file2" ? "reo_recomp_file2" : "reo_recomp";
+    // The Linux sysroot has headers whose names differ only in case.
+    static StringComparer PathNames =>
+        OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
     static string KitFolder(string root, string game = "file1") => PayloadFolder(root, game);
     public static bool Available(string root, string game = "file1") => File.Exists(Path.Combine(KitFolder(root, game),
                                                                           ManifestName)) ||
@@ -33,6 +43,8 @@ public static partial class LocalGameBuild {
     public const int MaxDataFolderLength = 150;
     const int MaxProcessPath = 245;
     public static string? DataFolderProblem(string dataFolder) {
+        if (!OperatingSystem.IsWindows())
+            return null;
         int length = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataFolder)).Length;
         return length <= MaxDataFolderLength ? null : TooDeep(length);
     }
@@ -47,10 +59,10 @@ public static partial class LocalGameBuild {
             PayloadIdentity(root, game) ?? (File.Exists(manifest) ? Sha(manifest) : "missing-build-kit");
         string identity = Convert
                               .ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                                  kitHash + "\n" + DiscImport.ExpectedElf(game) + "\nwin-x64")))
+                                  kitHash + "\n" + DiscImport.ExpectedElf(game) + "\n" + KitArchitecture)))
                               .ToLowerInvariant();
         return Path.Combine(home ?? Path.Combine(Settings.Home, "local-games"), game, identity,
-                            "ready", "reo_recomp.exe");
+                            "ready", ExecutableName(game));
     }
 
     static string Sha(string file) {
@@ -82,18 +94,19 @@ public static partial class LocalGameBuild {
         return result;
     }
 
-    static LocalBuildKit ReadKit(string folder, string expectedElf, CancellationToken cancel) {
+    static LocalBuildKit ReadKit(string folder, string expectedElf, CancellationToken cancel,
+                                 string game = "file1") {
         var kit = JsonSerializer.Deserialize<LocalBuildKit>(
                       File.ReadAllText(Path.Combine(folder, ManifestName)), Json) ??
                   throw new IOException("The local build kit is invalid.");
-        if (kit.Format != 1 || kit.Architecture != "win-x64" ||
+        if (kit.Format != 1 || kit.Architecture != KitArchitecture ||
             !RuntimeInformation.ProcessArchitecture.Equals(Architecture.X64) ||
             string.IsNullOrWhiteSpace(kit.RuntimeAbi) || kit.ElfSha256 != expectedElf ||
             kit.Files is not { Length : > 0 } || kit.Steps is not { Length : > 0 } ||
             kit.Outputs is not { Length : > 0 } ||
-            !kit.Outputs.Contains("reo_recomp.exe", StringComparer.OrdinalIgnoreCase))
+            !kit.Outputs.Contains(ExecutableName(game), PathNames))
             throw new IOException("The local build kit is incompatible with this launcher.");
-        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unique = new HashSet<string>(PathNames);
         foreach (var file in kit.Files) {
             cancel.ThrowIfCancellationRequested();
             _ = Inside(folder, file.Path);
@@ -118,10 +131,10 @@ public static partial class LocalGameBuild {
                 receipt.ElfSha256 != kit.ElfSha256 || receipt.Architecture != kit.Architecture ||
                 receipt.Outputs == null || receipt.Outputs.Length != kit.Outputs.Length)
                 return false;
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var names = new HashSet<string>(PathNames);
             foreach (var file in receipt.Outputs) {
                 if (!names.Add(file.Path) ||
-                    !kit.Outputs.Contains(file.Path, StringComparer.OrdinalIgnoreCase))
+                    !kit.Outputs.Contains(file.Path, PathNames))
                     return false;
                 if (Sha(Inside(folder, file.Path)) != file.Sha256)
                     return false;
@@ -156,7 +169,7 @@ public static partial class LocalGameBuild {
                 "This installation has no local build kit. The precompiled " +
                 "game download was withdrawn; a compatible build kit is required.");
         progress?.Report(new(0, 0, "Checking local build files", "Preparing game"));
-        var kit = ReadKit(kitFolder, expectedElf, cancel);
+        var kit = ReadKit(kitFolder, expectedElf, cancel, game);
         string hash = Sha(Path.Combine(kitFolder, ManifestName));
         if (Sha(disc.Elf) != kit.ElfSha256)
             throw new IOException("The imported ELF does not match this build kit.");
@@ -167,7 +180,7 @@ public static partial class LocalGameBuild {
         string deepest = new[] { Path.Combine(cache, "work") }
                              .Concat(kit.Steps.Select(step => Inside(kitFolder, step.Tool)))
                              .MaxBy(path => path.Length)!;
-        if (deepest.Length > MaxProcessPath)
+        if (OperatingSystem.IsWindows() && deepest.Length > MaxProcessPath)
             throw new IOException(TooDeep(Path.GetFullPath(Settings.Home).Length));
         Directory.CreateDirectory(cache);
         using var lease = new FileStream(Path.Combine(cache, "build.lock"), FileMode.OpenOrCreate,
@@ -209,7 +222,8 @@ public static partial class LocalGameBuild {
             progress?.Report(
                 new(0, kit.Steps.Length, "Checking compiler tools", "First-run setup"));
             await CompilerSetup.Ensure(cancel).ConfigureAwait(false);
-        } else if (kit.Toolchain != null && kit.Toolchain != "llvm-mingw")
+        } else if (kit.Toolchain != null &&
+                   kit.Toolchain != (OperatingSystem.IsLinux() ? "portable-clang" : "llvm-mingw"))
             throw new IOException("The build kit requests an unsupported compiler toolchain.");
         string work = Path.Combine(cache, "work");
         string output = Path.Combine(work, "output");
@@ -284,9 +298,9 @@ public static partial class LocalGameBuild {
         // Output is admitted only after all stages succeed and its files are verified.
         var outputs =
             kit.Outputs.Select(name => new BuildKitFile(name, Sha(Inside(output, name)))).ToArray();
-        if (new FileInfo(Inside(output, "reo_recomp.exe")).Length < 64 ||
-            !IsPe(Inside(output, "reo_recomp.exe")))
-            throw new IOException("The local build did not produce a Windows executable.");
+        string built = Inside(output, ExecutableName(game));
+        if (new FileInfo(built).Length < 64 || !IsNativeExecutable(built))
+            throw new IOException("The local build did not produce a native executable for this system.");
         if (hash != Sha(Path.Combine(kitFolder, ManifestName)))
             throw new IOException("The build kit changed during compilation.");
         string staging = Path.Combine(cache, "ready-" + Guid.NewGuid().ToString("N"));
@@ -369,6 +383,17 @@ public static partial class LocalGameBuild {
                 }
             }
         return freed;
+    }
+
+    static bool IsNativeExecutable(string file) => OperatingSystem.IsLinux() ? IsElf(file) : IsPe(file);
+
+    // 64-bit little-endian ELF for x86-64, as compile_linux.py checks.
+    static bool IsElf(string file) {
+        using var input = File.OpenRead(file);
+        var header = new byte[20];
+        return input.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) == header.Length &&
+               header.AsSpan(0, 7).SequenceEqual(new byte[] { 0x7f, (byte)'E', (byte)'L', (byte)'F', 2, 1, 1 }) &&
+               header[18] == 62 && header[19] == 0;
     }
 
     static bool IsPe(string file) {
