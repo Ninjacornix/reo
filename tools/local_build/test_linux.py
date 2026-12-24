@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from compile_linux import compile_plan
 from import_iso import GAMES, import_iso
+from seal_linux import seal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "launcher/linux"))
 from core import game_environment, inside, native_elf, output_hashes, verify_kit
@@ -113,6 +114,49 @@ class LinuxPortableTests(unittest.TestCase):
         self.assertEqual(invalid["REO_BRIGHTNESS"], "1.50")
         self.assertEqual(invalid["REO_POST_AA"], "off")
 
+    def seal_fixture(self, name="kit", forbidden=None, **fields):
+        kit = self.root / name
+        plan = {"format": 1, "architecture": "linux-x64", "runtimeAbi": "synthetic-test",
+                "compiler": "{kit}/toolchain/bin/clang++", "archiver": "{kit}/toolchain/bin/llvm-ar", **fields}
+        # Synthetic x86-64 ELF header; never executed.
+        header = b"\x7fELF\x02\x01\x01" + bytes(11) + (62).to_bytes(2, "little")
+        for tool in ("tools/python/bin/python3", "tools/ps2_recomp", "toolchain/bin/clang++", "toolchain/bin/llvm-ar"):
+            (kit / tool).parent.mkdir(parents=True, exist_ok=True)
+            (kit / tool).write_bytes(header)
+        (kit / "notices").mkdir()
+        (kit / "notices/independent-sdk-sources.zip").write_bytes(b"Synthetic source archive fixture.")
+        (kit / "compile-plan-linux.json").write_text(json.dumps(plan))
+        if forbidden:
+            (kit / forbidden).write_text("Synthetic forbidden-name fixture, no game bytes.")
+        seal(kit)
+        return json.loads((kit / "build-kit.json").read_text())
+
+    def test_plan_without_game_still_seals_file1(self):
+        record = self.seal_fixture()
+        self.assertEqual(record["elfSha256"], GAMES["file1"]["sha256"])
+        self.assertEqual(record["outputs"], ["reo_recomp"])
+        self.assertNotIn("game", record)
+
+    def test_file2_plan_seals_with_file2_elf_and_executable(self):
+        record = self.seal_fixture(game="file2", elfSha256=GAMES["file2"]["sha256"])
+        self.assertEqual(record["game"], "file2")
+        self.assertEqual(record["elfSha256"], "5c0411a26247ef9974cd94b844ac5aecbcbf4705db543f51814aeed89da0fd8d")
+        self.assertEqual(record["outputs"], ["reo_recomp_file2"])
+
+    def test_unknown_or_mixed_game_cannot_be_sealed(self):
+        for name, fields in (("unknown", {"game": "file3"}),
+                             ("mixed", {"game": "file2", "elfSha256": GAMES["file1"]["sha256"]})):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "supported game"):
+                    self.seal_fixture(name, **fields)
+                self.assertFalse((self.root / name / "build-kit.json").exists())
+
+    def test_game_executables_cannot_enter_the_kit(self):
+        for executable in ("reo_recomp", "reo_recomp_file2"):
+            with self.subTest(executable=executable):
+                with self.assertRaisesRegex(ValueError, "Private/Windows"):
+                    self.seal_fixture("with-" + executable, forbidden=executable)
+
     @unittest.skipUnless(sys.platform == "linux", "Native compile/link/cache integration runs on Linux CI")
     def test_real_native_compilation_archive_link_and_cache(self):
         compiler, archiver = shutil.which("clang++"), shutil.which("llvm-ar")
@@ -141,6 +185,16 @@ class LinuxPortableTests(unittest.TestCase):
         compile_plan(kit, generated, work, output, 2)
         self.assertNotEqual((work / "linux-objects/main.o").stat().st_mtime_ns, first)
         subprocess.run([str(output / "reo_recomp")], check=True)
+        plan["game"] = "file2"
+        (kit / "compile-plan-linux.json").write_text(json.dumps(plan))
+        second = self.root / "output-file2"
+        compile_plan(kit, generated, self.root / "work-file2", second, 2)
+        self.assertEqual([path.name for path in second.iterdir()], ["reo_recomp_file2"])
+        subprocess.run([str(second / "reo_recomp_file2")], check=True)
+        plan["game"] = "file3"
+        (kit / "compile-plan-linux.json").write_text(json.dumps(plan))
+        with self.assertRaisesRegex(ValueError, "supported game"):
+            compile_plan(kit, generated, self.root / "work-file3", self.root / "output-file3", 2)
 
 
 if __name__ == "__main__":

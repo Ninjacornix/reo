@@ -181,6 +181,33 @@ would be a separate compatibility target, not evidence of a native Linux port.
 No Linux download should be offered until the same installation and room-route
 checks pass on Linux hardware.
 
+### Exporting the Linux build kit
+
+`tools/local_build/export_linux.py` turns a completed `tools/linux/build.py` build into a
+linux-x64 kit for one game. It takes the units, definitions and dependency versions from that
+build, compiles the recompiler and the third-party libraries with the kit's own Clang, and
+writes `compile-plan-linux.json`. Sources derived from the disc are left out: the kit
+regenerates them from the player's ISO. Save the three pinned archives in one folder first;
+the script names the URL of any that is missing and checks every SHA-256.
+
+| Part | Archive |
+|---|---|
+| Clang, lld, `llvm-ar`, libc++ | xPack clang 21.1.8-1 |
+| Sysroot | Chromium `debian_bullseye_amd64` |
+| Python | python-build-standalone 3.14.11+20261215 |
+
+```sh
+python3 tools/local_build/export_linux.py --game file1 --build build-linux --archives build-linux-kit/archives --output build-linux-kit/file1
+python3 tools/local_build/seal_linux.py --kit build-linux-kit/file1
+```
+
+The sealed kit builds the game from an extracted disc without a system compiler:
+
+```sh
+kit=build-linux-kit/file1
+$kit/tools/python/bin/python3 -B $kit/tools/local_build/build_game.py --kit $kit --disc DISC --work WORK --output OUTPUT --jobs 8
+```
+
 ## Publication checks
 
 Run `python tools/publication_audit.py --history`. This rejects known excluded
