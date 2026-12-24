@@ -1,4 +1,4 @@
-"""Assemble the portable linux-x64 package: launcher, controller bridge and sealed build kits."""
+"""Assemble the portable linux-x64 package: launcher, controller bridge, co-op server and sealed build kits."""
 import hashlib,json,os,re,shutil,subprocess,sys,tarfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
@@ -6,6 +6,7 @@ sys.path.insert(0,str(ROOT/'tools/local_build'))
 from compile_game import digest
 from export_linux import LINK,extract
 from generate_game import GAMES
+from linux_server import freeze
 from linux_sources import fetch
 KITS={'file1':'build-kit','file2':'build-kit-file2'}
 SDL={'name':'SDL2-2.32.10.tar.gz','sha256':'5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165',
@@ -72,7 +73,7 @@ def launcher_licences(stage,licences):
             if re.match('(license|third-party-notices)',text.name,re.I):shutil.copy2(text,licences/f'{name.replace("/","-")}-{text.name}')
     mit=(ROOT/'LICENSES/ELFIO-MIT.txt').read_text(encoding='utf-8')
     (licences/'NuGet-packages.txt').write_text('\n'.join(summary)+'\n\nThe MIT License\n\n'+mit[mit.index('Permission is hereby granted'):],encoding='utf-8')
-def package(stage,kits,archives,output):
+def package(stage,kits,archives,server,output):
     dirty=subprocess.check_output(['git','status','--porcelain','--untracked-files=normal','--ignore-submodules=dirty','--',':!launcher/desktop/packages.lock.json'],cwd=ROOT,text=True)
     if dirty:raise SystemExit('Commit the project sources before creating the corresponding-source archive.')
     version=re.search('<Version>([^<]+)</Version>',(ROOT/'launcher/desktop/Reo.Launcher.Desktop.csproj').read_text(encoding='utf-8'))[1]
@@ -85,11 +86,14 @@ def package(stage,kits,archives,output):
     work=output/'work';work.mkdir(exist_ok=True)
     controller_bridge(archives,work,app/'libReo.Platform.so',licences)
     seen={};identities={game:copy_kit(kits/game,game,app/folder,seen) for game,folder in KITS.items()}
+    freeze(server,archives,kits/'file1',work,app/'tools/Reo.Services',licences/'server')
+    (app/'platform-services.json').write_text(json.dumps({'server':{'executable':'tools/Reo.Services/Reo.Services',
+        'source':'tools/Reo.Services/_internal/server'}},indent=2)+'\n',encoding='utf-8')
     (app/'sources').mkdir()
     run('git','-C',ROOT,'archive','HEAD','--format=tar','-o',app/'sources/project-source.tar')
     revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
     (app/'distribution.json').write_text(json.dumps({'format':2,'installMode':'local-build','version':version,'platform':'linux-x64',
-        'source':'https://github.com/Ninjacornix/reo','revision':revision,'prerelease':True,'bundledServer':False,
+        'source':'https://github.com/Ninjacornix/reo','revision':revision,'prerelease':True,'bundledServer':True,
         'kitSha256':identities['file1'],'file2KitSha256':identities['file2']},indent=2)+'\n',encoding='utf-8')
     entry=app/'RE-Outbreak.desktop';entry.write_text(ENTRY,encoding='utf-8');entry.chmod(0o755)
     pending=archive.with_name(archive.name+'.new')

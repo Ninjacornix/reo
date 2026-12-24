@@ -99,20 +99,26 @@ is local ad-hoc, not notarization. `--reuse-services` is only for an unchanged
 previously frozen service worker. See [Mac prerequisites](MACOS.md).
 
 On x86-64 Linux, with both sealed build kits in `build-linux-kit/file1` and `file2` and the
-pinned archives in `build-linux-kit/archives` (see [LOCAL_BUILDS.md](LOCAL_BUILDS.md#linux)):
+pinned archives in `build-linux-kit/archives` (see [LOCAL_BUILDS.md](LOCAL_BUILDS.md#linux)), and the
+openSNAP checkout in `build/server/openSNAP` (see [its README](../network/server/README.md#apply-and-test)):
 
 ```sh
 python3 tools/launcher/package.py --runtime linux-x64
 ```
 
 Result: `build-launcher/package/RE-Outbreak-<version>-Linux-x64.tar.xz`, one portable folder
-with the .NET runtime, the controller bridge, both kits, licences and the project source.
+with the .NET runtime, the controller bridge, the server, both kits, licences and the project source.
 The bridge is built with the kit's Clang and sysroot and contains SDL2 (pinned, downloaded
 on first use). Files that both kits share are hard links, so they are stored once. Extract it
 anywhere and open `RE-Outbreak.desktop` or `Outbreak.Launcher`. Imports, compiled games, settings
 and memory cards stay in `$XDG_DATA_HOME/OutbreakRecomp`, outside the folder, so replacing the
-folder keeps them. The package has no server or FFmpeg: hosting is unavailable, and background
-videos need the system's FFmpeg. Packaging needs CMake, Ninja and a clean Git tree.
+folder keeps them. The package has no FFmpeg: background videos need the system's copy.
+Packaging needs CMake, Ninja and a clean Git tree.
+
+The server is the patched openSNAP source, frozen with PyInstaller and the kit's pinned Python in
+a private environment under `build-launcher/package/work`. Its wheels are pinned by hash in
+`tools/launcher/requirements-linux-server.txt`; update them together with
+`network/server/requirements-portable.txt`. Players need neither Python nor openSNAP.
 
 The same frontend publishes alone for Windows and Linux:
 
