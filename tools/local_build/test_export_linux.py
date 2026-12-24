@@ -98,20 +98,22 @@ class LinuxExportTests(unittest.TestCase):
         self.write("sysroot/debian/a/DEBIAN/md5sums",
                    "0  usr/include/a.h\n0  usr/lib/liba.so.1.0\n0  usr/bin/tool\n0  usr/share/doc/a/copyright\n")
         target = self.root / "kit"
-        stage_sysroot(self.root / "sysroot", target, ("a",))
+        packages = stage_sysroot(self.root / "sysroot", target, ("a",))
         files = {path.relative_to(target).as_posix() for path in target.rglob("*") if path.is_file()}
         self.assertEqual(files, {"usr/include/a.h", "usr/lib/liba.so.1.0", "usr/lib/liba.so"})
+        self.assertEqual(set(packages["a"]), files)
         self.assertFalse((target / "usr/lib/liba.so").is_symlink())
 
     def test_python_omits_installers_tests_and_objects(self):
         self.write("python/bin/python3")
         for name in ("json/decoder.py", "site-packages/pip/t64.exe", "test/a.py", "config-3.14-x/python.o",
-                     "json/__pycache__/decoder.pyc"):
+                     "json/__pycache__/decoder.pyc", "lib-dynload/_dbm.cpython-314.so", "lib-dynload/_json.cpython-314.so"):
             self.write("python/lib/python3.14/" + name)
         target = self.root / "kit"
         stage_python(self.root / "python", target)
         self.assertEqual({path.relative_to(target).as_posix() for path in target.rglob("*") if path.is_file()},
-                         {"bin/python3", "lib/python3.14/json/decoder.py"})
+                         {"bin/python3", "lib/python3.14/json/decoder.py",
+                          "lib/python3.14/lib-dynload/_json.cpython-314.so"})
 
     def test_worker_reads_the_linux_plan(self):
         for game in GAMES:

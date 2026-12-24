@@ -201,6 +201,17 @@ python3 tools/local_build/export_linux.py --game file1 --build build-linux --arc
 python3 tools/local_build/seal_linux.py --kit build-linux-kit/file1
 ```
 
+`tools/local_build/linux_sdk/sources.json` pins the licence and exact source of every
+third-party component in the kit. The exporter downloads what it needs into `archives/sources`
+and writes `notices/linux-components.json`, which lists each component's files, licence texts
+and sources. LGPL sources (glibc, libxcrypt, libiconv) are copied to `notices/sources`; the
+rest are cited by URL and SHA-256. `seal_linux.py` refuses a kit with a third-party file that
+has no licence or source recorded. To repeat that check alone:
+
+```sh
+python3 tools/local_build/linux_sources.py --kit build-linux-kit/file1
+```
+
 The sealed kit builds the game from an extracted disc without a system compiler:
 
 ```sh

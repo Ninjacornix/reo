@@ -8,6 +8,7 @@ import sys
 from compile_game import digest
 from compile_linux import EXECUTABLES, elf64, plan_game
 from generate_game import GAMES
+from linux_sources import verify as verify_sources
 
 
 def seal(kit):
@@ -31,6 +32,7 @@ def seal(kit):
             raise ValueError("The bundled compiler/archiver must be native x86-64 ELF")
     if not (kit / "notices/independent-sdk-sources.zip").is_file():
         raise ValueError("Include exact dependency/toolchain source and licence material")
+    verify_sources(kit)
     declared = {item["path"].removeprefix("{kit}/"): item["sha256"]
                 for item in plan.get("independentInputs", [])}
     files = []

@@ -20,6 +20,7 @@ from compile_game import digest
 from compile_linux import EXECUTABLES
 from export_sdk_sources import export as export_sources
 from generate_game import GAMES
+from linux_sources import stage as stage_sources
 
 ARCHIVES = {
     "clang": {"name": "xpack-clang-21.1.8-1-linux-x64.tar.gz", "root": "xpack-clang-21.1.8-1",
@@ -44,6 +45,8 @@ SYSROOT_PACKAGES = (
     "libxcb1", "libxcb1-dev", "libxau6", "libxau-dev", "libxdmcp6", "libxdmcp-dev", "libbsd0", "libmd0",
     "libglvnd0", "libopengl0", "libopengl-dev", "libglx0", "libglx-dev", "libgl-dev")
 PYTHON_UNUSED = {"site-packages", "ensurepip", "idlelib", "tkinter", "turtledemo", "test", "__pycache__"}
+# Extensions that load libraries outside the kit (ncurses, Tcl/Tk) or that no build step uses (Berkeley DB).
+PYTHON_UNUSED_EXTENSIONS = {"_curses", "_curses_panel", "_dbm", "_tkinter", "readline"}
 HEADERS = {".h", ".hpp", ".inl", ".inc"}
 LINK = ["-stdlib=libc++", "-fuse-ld=lld", "-rtlib=compiler-rt", "-unwindlib=libunwind",
         "-static-libgcc", "-static-libstdc++", "-l:libc++abi.a"]
@@ -113,8 +116,8 @@ def stage_clang(clang, target):
 
 
 def stage_sysroot(sysroot, target, packages=SYSROOT_PACKAGES):
-    """Copy the listed Debian packages' headers, startup objects and shared libraries."""
-    selected = set()
+    """Copy the listed Debian packages' headers, startup objects and shared libraries; return each one's files."""
+    owners = {}
     for package in packages:
         listing = sysroot / "debian" / package / "DEBIAN/md5sums"
         for line in listing.read_text(encoding="utf-8").splitlines():
@@ -122,14 +125,17 @@ def stage_sysroot(sysroot, target, packages=SYSROOT_PACKAGES):
             wanted = (path.parts[:2] == ("usr", "include") or path.suffix == ".o" or
                       path.name.endswith("_nonshared.a") or ".so" in path.suffixes)
             if wanted and (sysroot / path).is_file():
-                selected.add(path)
+                owners.setdefault((sysroot / path).resolve(), (package, set()))[1].add(path)
     # Package lists omit symlinks such as libX11.so and libc.so.6.
-    real = {(sysroot / path).resolve() for path in selected}
     for link in sysroot.rglob("*"):
-        if link.is_symlink() and link.is_file() and link.resolve() in real:
-            selected.add(link.relative_to(sysroot))
-    for path in selected:
-        copy(sysroot / path, target / path)
+        if link.is_symlink() and link.is_file() and link.resolve() in owners:
+            owners[link.resolve()][1].add(link.relative_to(sysroot))
+    files = {package: [] for package in packages}
+    for package, paths in owners.values():
+        for path in paths:
+            copy(sysroot / path, target / path)
+            files[package].append(path.as_posix())
+    return files
 
 
 def stage_python(python, target):
@@ -138,7 +144,8 @@ def stage_python(python, target):
     for source in version.rglob("*"):
         relative = source.relative_to(version)
         if source.is_file() and not PYTHON_UNUSED.intersection(relative.parts) and \
-                not relative.parts[0].startswith("config-"):
+                not relative.parts[0].startswith("config-") and \
+                not (source.suffix == ".so" and source.name.split(".")[0] in PYTHON_UNUSED_EXTENSIONS):
             copy(source, target / "lib" / version.name / relative)
 
 
@@ -364,7 +371,7 @@ def export(root, build, archives, output, game="file1", jobs=4):
     units.append({"id": "glibcCompat", "sources": ["{work}/project/" + compat]})
 
     stage_clang(clang, kit / "toolchain")
-    stage_sysroot(sysroot, kit / "toolchain/sysroot")
+    package_files = stage_sysroot(sysroot, kit / "toolchain/sysroot")
     stage_python(python, kit / "tools/python")
     copy(recompiler, kit / "tools/ps2_recomp")
     independent = []
@@ -419,6 +426,8 @@ def export(root, build, archives, output, game="file1", jobs=4):
         *[(name, fetched / (name + "-src")) for name in ("raylib", "fmt", "libdwarf", "rabbitizer", "toml11")],
         ("ELFIO", build / "elfio-source"), ("parallel-gs", build / "parallel-gs-source"),
         ("PS2Recomp", root / "third_party/PS2Recomp")])
+    stage_sources(archives, kit, {package: ["toolchain/sysroot/" + path for path in paths]
+                                  for package, paths in package_files.items()})
     kit.rename(output)
     print(f"Exported {len(units)} runtime units plus generated source groups; no game objects/executable")
 

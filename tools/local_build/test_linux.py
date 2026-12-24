@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 from compile_linux import compile_plan
 from import_iso import GAMES, import_iso
@@ -124,7 +125,12 @@ class LinuxPortableTests(unittest.TestCase):
             (kit / tool).parent.mkdir(parents=True, exist_ok=True)
             (kit / tool).write_bytes(header)
         (kit / "notices").mkdir()
-        (kit / "notices/independent-sdk-sources.zip").write_bytes(b"Synthetic source archive fixture.")
+        with zipfile.ZipFile(kit / "notices/independent-sdk-sources.zip", "w") as archive:
+            archive.writestr("tools/LICENSE", "Synthetic licence fixture.")
+        source = "independent-sdk-sources.zip/tools"
+        (kit / "notices/linux-components.json").write_text(json.dumps([
+            {"name": "tools", "files": ["tools/*", "toolchain/bin/*"], "notices": [source + "/LICENSE"],
+             "sources": [{"path": source}]}]))
         (kit / "compile-plan-linux.json").write_text(json.dumps(plan))
         if forbidden:
             (kit / forbidden).write_text("Synthetic forbidden-name fixture, no game bytes.")
@@ -142,6 +148,10 @@ class LinuxPortableTests(unittest.TestCase):
         self.assertEqual(record["game"], "file2")
         self.assertEqual(record["elfSha256"], "5c0411a26247ef9974cd94b844ac5aecbcbf4705db543f51814aeed89da0fd8d")
         self.assertEqual(record["outputs"], ["reo_recomp_file2"])
+
+    def test_kit_without_a_documented_source_cannot_be_sealed(self):
+        with self.assertRaisesRegex(ValueError, "No licence and source recorded"):
+            self.seal_fixture(forbidden="toolchain/undocumented")
 
     def test_unknown_or_mixed_game_cannot_be_sealed(self):
         for name, fields in (("unknown", {"game": "file3"}),
