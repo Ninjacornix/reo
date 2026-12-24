@@ -2,9 +2,12 @@
 #include "device.hpp"
 #include "command_buffer.hpp"
 #include "../presentation_mode.h"
+#include "../../../runtime/gs/performance.h"
 #include "smaa/resident_smaa.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -27,6 +30,7 @@ class ResidentXlibPresenter {
     unsigned width_ = 0, height_ = 0, requestedWidth_ = 0, requestedHeight_ = 0;
     bool outdated_ = false;
     uint64_t submitted_ = 0;
+    reo::performance::Meter performance_;
     Vulkan::Program* program_ = nullptr;
     std::unique_ptr<ResidentSmaa> smaa_;
     std::vector<Vulkan::ImageHandle> images_;
@@ -38,8 +42,8 @@ class ResidentXlibPresenter {
     Vulkan::BufferHandle depth_;
     struct Parameters {
         uint32_t sourceWidth, sourceHeight, destinationWidth, destinationHeight, flags;
-        // Match the shared final-pass shader ABI. The Windows launcher supplies
-        // overlay readings and warp rows; this reference presenter keeps both off.
+        // Match the shared final-pass shader ABI. This presenter supplies the overlay
+        // readings and keeps the warp rows off.
         uint32_t fps = 0, frameMs = 0, ups = 0;
         float warp[12] = {};
         float warpParams[4] = {};
@@ -350,8 +354,21 @@ class ResidentXlibPresenter {
         }
         const uint32_t color = (colorPercent("REO_BRIGHTNESS", 0.5f, 1.5f) << 8u) |
                                (colorPercent("REO_GAMMA", 0.5f, 2.0f) << 16u);
-        const Parameters parameters{description.width, description.height, width_, height_,
+        Parameters parameters{description.width, description.height, width_, height_,
                                     (linear ? 1u : 0u) | (fxaa ? 2u : 0u) | color | layoutFlags()};
+        if (reo::performance::enabled()) {
+            const auto now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+            const auto reading = performance_.sample(now, submitted_,
+                reo::performance::updates.load(std::memory_order_relaxed));
+            parameters.fps = reading.fps | 0x80000000u;
+            parameters.frameMs = reading.frameMs;
+            parameters.ups = reading.ups;
+            const char* diagnostic = std::getenv("REO_PERFORMANCE_DIAG");
+            if (diagnostic && diagnostic[0] == '1' && submitted_ % 120 == 0)
+                std::fprintf(stderr, "[PERFORMANCE-OVERLAY] fps=%.1f frame_ms=%.1f ups=%.1f\n",
+                    reading.fps / 10.0, reading.frameMs / 10.0, reading.ups / 10.0);
+        }
         command->push_constants(&parameters, 0, sizeof(parameters));
         command->draw(3);
         command->end_render_pass();
