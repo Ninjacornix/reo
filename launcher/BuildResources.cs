@@ -13,7 +13,20 @@ internal static class BuildResources {
     [DllImport("kernel32.dll", SetLastError = true)]
     [return:MarshalAs(UnmanagedType.Bool)]
     static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+    // MemAvailable, in KiB: what Linux can hand out without swapping.
+    internal static ulong? LinuxAvailable(IEnumerable<string> meminfo) {
+        string? line = meminfo.FirstOrDefault(l => l.StartsWith("MemAvailable:", StringComparison.Ordinal));
+        return ulong.TryParse(line?.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1),
+                              out ulong kib) ? kib * 1024 : null;
+    }
     internal static int WorkerCount() {
+        if (OperatingSystem.IsLinux()) {
+            ulong? available = null;
+            try { available = LinuxAvailable(File.ReadLines("/proc/meminfo")); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            return available is { } bytes ? Select(Environment.ProcessorCount, bytes)
+                                          : Math.Clamp(Environment.ProcessorCount / 2, 1, 2);
+        }
         var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
         if (!GlobalMemoryStatusEx(ref memory))
             return Math.Clamp(Environment.ProcessorCount / 2, 1, 2);

@@ -105,8 +105,7 @@ public partial class MainWindow {
             : !known.Ok ? ("This game source can't be used", known.Message, NextAction.ChooseIso)
             : !DiscImport.Ready(settings, edition) || !built
                 ? ("Build the game",
-                   "One-time setup: imports your disc and compiles the game. It downloads build tools " +
-                       "(about 173 MB) and can take a while." +
+                   "One-time setup: imports your disc and compiles the game. " + BuildToolsNote +
                        (roomy ? "" : " Free up disk space first: about 10 GB is needed."),
                    NextAction.Build)
                 : ready;
