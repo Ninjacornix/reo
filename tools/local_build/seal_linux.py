@@ -54,7 +54,11 @@ def seal(kit):
     if len(outputs) != len(set(outputs)):
         raise ValueError("Duplicate Linux output names")
     record = {"format": 1, "architecture": "linux-x64", "toolchain": "portable-clang",
-              "runtimeAbi": plan["runtimeAbi"], "elfSha256": GAMES[game]["sha256"], "files": files, "outputs": outputs}
+              "runtimeAbi": plan["runtimeAbi"], "elfSha256": GAMES[game]["sha256"], "files": files, "outputs": outputs,
+              "steps": [{"name": "Generate and compile from your disc", "tool": "tools/python/bin/python3",
+                         "arguments": ["-B", "-u", "-X", "utf8", "{kit}/tools/local_build/build_game.py",
+                                       "--kit", "{kit}", "--disc", "{disc}", "--work", "{work}",
+                                       "--output", "{output}", "--jobs", "{jobs}"]}]}
     if "game" in plan:
         record["game"] = game
     manifest.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

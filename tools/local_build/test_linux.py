@@ -143,6 +143,14 @@ class LinuxPortableTests(unittest.TestCase):
         self.assertEqual(record["outputs"], ["reo_recomp"])
         self.assertNotIn("game", record)
 
+    def test_sealed_kit_names_the_build_step_the_launcher_runs(self):
+        record = self.seal_fixture()
+        step, = record["steps"]
+        self.assertIn(step["tool"], [entry["path"] for entry in record["files"]])
+        self.assertIn("{kit}/tools/local_build/build_game.py", step["arguments"])
+        for name in ("kit", "disc", "work", "output", "jobs"):
+            self.assertEqual(step["arguments"][step["arguments"].index("--" + name) + 1], "{" + name + "}")
+
     def test_file2_plan_seals_with_file2_elf_and_executable(self):
         record = self.seal_fixture(game="file2", elfSha256=GAMES["file2"]["sha256"])
         self.assertEqual(record["game"], "file2")

@@ -219,6 +219,11 @@ kit=build-linux-kit/file1
 $kit/tools/python/bin/python3 -B $kit/tools/local_build/build_game.py --kit $kit --disc DISC --work WORK --output OUTPUT --jobs 8
 ```
 
+The universal launcher runs the same step. A published launcher with a `distribution.json`
+beside it is a packaged install: put the sealed kits next to it as `build-kit` (File #1) and
+`build-kit-file2` (File #2). Setup imports the ISO, checks every kit file, compiles into the
+data folder (`local-games`) and starts the result; later starts reuse it until the kit changes.
+
 ## Publication checks
 
 Run `python tools/publication_audit.py --history`. This rejects known excluded
