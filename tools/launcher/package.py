@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Publish the common RC1 launcher. Mac packaging also bundles native services/game.
-Windows/Linux publish the same UI; their native game payload must be built on that OS.
+Linux packaging bundles the sealed build kits. Windows publishes the same UI only.
 """
 import argparse,json,os,platform,plistlib,shutil,subprocess,sys
 from pathlib import Path
@@ -16,9 +16,17 @@ def main():
     parser.add_argument('--runtime',default={'Darwin':'osx','Windows':'win','Linux':'linux'}[platform.system()]+'-'+('arm64' if platform.machine() in ('arm64','aarch64') else 'x64'))
     parser.add_argument('--publish-only',action='store_true')
     parser.add_argument('--reuse-services',action='store_true',help='Reuse an already frozen, unchanged service worker')
+    parser.add_argument('--kits',type=Path,default=ROOT/'build-linux-kit',help='Linux: folder with the sealed file1 and file2 kits')
+    parser.add_argument('--archives',type=Path,help='Linux: folder with the pinned kit archives (default: archives inside --kits)')
     args=parser.parse_args();build=ROOT/'build-macos';stage=ROOT/'build-launcher'/args.runtime
+    linux=platform.system()=='Linux' and args.runtime=='linux-x64' and not args.publish_only
+    if linux and stage.exists():shutil.rmtree(stage)
     run('dotnet','publish',ROOT/'launcher/desktop/Reo.Launcher.Desktop.csproj','-c','Release','-r',args.runtime,'--self-contained','true','-o',stage)
     if args.publish_only:return
+    if linux:
+        from package_linux import package
+        package(stage,args.kits.resolve(),(args.archives or args.kits/'archives').resolve(),ROOT/'build-launcher/package')
+        return
     if platform.system()!='Darwin' or not args.runtime.startswith('osx-'):
         raise SystemExit('Managed launcher published. Assemble native game/services on the target OS; see docs/SHARED-LAUNCHER.md.')
     source=build/'opensnap-source';python=build/'launcher-env/bin/python'
