@@ -10,6 +10,17 @@ on:
       - 'tools/local_build/**'
       - 'tools/parallel_gs_backend/pipeline_cache_store.h'
       - 'tools/parallel_gs_backend/cache_check.cpp'
+      - 'tools/parallel_gs_backend/linux/**'
+      - 'tools/parallel_gs_backend/smaa/**'
+      - 'tools/parallel_gs_backend/present*'
+      - 'tools/parallel_gs_backend/shader_location.hpp'
+      - 'tools/parallel_gs_check/CMakeLists.txt'
+      - 'tools/linux_input_check/**'
+      - 'runtime/gs/display_sync.h'
+      - 'runtime/input/input.h'
+      - 'runtime/input/linux_input.*'
+      - 'third_party/patches/granite/**'
+      - 'third_party/patches/parallel-gs/**'
       - '.github/workflows/linux-portable.yml'
   pull_request:
     paths:
@@ -17,6 +28,17 @@ on:
       - 'tools/local_build/**'
       - 'tools/parallel_gs_backend/pipeline_cache_store.h'
       - 'tools/parallel_gs_backend/cache_check.cpp'
+      - 'tools/parallel_gs_backend/linux/**'
+      - 'tools/parallel_gs_backend/smaa/**'
+      - 'tools/parallel_gs_backend/present*'
+      - 'tools/parallel_gs_backend/shader_location.hpp'
+      - 'tools/parallel_gs_check/CMakeLists.txt'
+      - 'tools/linux_input_check/**'
+      - 'runtime/gs/display_sync.h'
+      - 'runtime/input/input.h'
+      - 'runtime/input/linux_input.*'
+      - 'third_party/patches/granite/**'
+      - 'third_party/patches/parallel-gs/**'
       - '.github/workflows/linux-portable.yml'
 
 permissions:
@@ -45,3 +67,54 @@ jobs:
           /tmp/reo-cache-check /tmp/reo-native-cache-output
       - name: Publication source audit
         run: /tmp/reo-tests/bin/python tools/publication_audit.py
+
+  linux-input:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install compiler and GLFW headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libglfw3-dev
+      - name: Linux input with simulated GLFW and evdev
+        run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -U_FORTIFY_SOURCE tools/linux_input_check/main.cpp runtime/input/linux_input.cpp -o /tmp/reo-linux-input-check
+          /tmp/reo-linux-input-check
+
+  linux-present:
+    runs-on: ubuntu-24.04
+    env:
+      PARALLEL_GS_PIN: cc6184af7e0c03da603045ca371ffa5dae9b0655
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install build tools, X server and software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build glslang-tools spirv-tools libx11-dev xvfb xauth mesa-vulkan-drivers
+      - name: Check out pinned paraLLEl-GS with the published patches
+        run: |
+          git init -q /tmp/parallel-gs
+          cd /tmp/parallel-gs
+          git fetch -q --depth 1 https://github.com/Arntzen-Software/parallel-gs.git "$PARALLEL_GS_PIN"
+          git checkout -q --detach FETCH_HEAD
+          git submodule update --init --depth 1 Granite
+          git -C Granite submodule update --init --depth 1 third_party/khronos/vulkan-headers third_party/volk third_party/rapidjson third_party/stb/stb
+          for patch in "$GITHUB_WORKSPACE"/third_party/patches/parallel-gs/*.patch; do
+            tr -d '\r' < "$patch" | git apply -
+          done
+          for patch in "$GITHUB_WORKSPACE"/third_party/patches/granite/*.patch; do
+            tr -d '\r' < "$patch" | git -C Granite apply -
+          done
+      - name: Build the X11 presentation check
+        run: |
+          cmake -S tools/parallel_gs_check -B /tmp/graphics -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DPARALLEL_GS_SOURCE=/tmp/parallel-gs
+          cmake --build /tmp/graphics --target linux_present_check
+          mkdir /tmp/present-shaders
+          for shader in present_opaque.vert present_native.frag; do
+            glslangValidator -V --target-env vulkan1.2 -S "${shader##*.}" -o "/tmp/present-shaders/$shader.spv" "tools/parallel_gs_backend/$shader"
+            spirv-val --target-env vulkan1.2 "/tmp/present-shaders/$shader.spv"
+          done
+      - name: Present through Xvfb and lavapipe
+        run: |
+          export VK_DRIVER_FILES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json)"
+          xvfb-run -a -s '-screen 0 1280x720x24' /tmp/graphics/linux_present_check /tmp/present-shaders

@@ -16,6 +16,8 @@ Keep build tools and regression checks in source control. Their output, captures
 | Read-only diagnostics | `ps2_debug/`, `ext_sampler/`, timing/audio analysis scripts |
 | Native co-op | `coop_playtest/`, `snap_iop_check/`, `netcnf_profile_check/`, `usb_keyboard_check/`, `ee_count_check/` |
 | Controller rumble | `input_rumble_check/` (native libpad2 packets), shared Windows service checks (`dotnet run --project launcher/cross-tests -c Release -- --windows-services-check`) (adapter, routing and HID reports) |
+| Linux input | `linux_input_check/` (keyboard, gamepad mapping, `REO_LINUX_*` overrides and rumble with simulated GLFW and evdev; no controller required) |
+| Linux presentation | `linux_present_check` in `parallel_gs_check/` (Xlib swapchain, resize, color and letterbox; requires an X server and Vulkan, software Vulkan is enough) |
 | Fullscreen cursor | `fullscreen_cursor_check/` (native window procedure and desktop focus transitions) |
 | Audio volume | `audio_mixer_check/` (actual CRI/bank mixing, isolated gains and muted playback timing), shared Windows service checks (`dotnet run --project launcher/cross-tests -c Release -- --windows-services-check`) (settings and live-control mapping) |
 
