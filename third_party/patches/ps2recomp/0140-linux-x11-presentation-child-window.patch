@@ -1,0 +1,64 @@
+--- a/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
+@@ -357,15 +357,59 @@
+ unsigned ps2HostMouseButtons() { return 0; }
+ void ps2InstallModalRender(void *, void (*)()) {}
+ #if defined(__linux__)
++#include <algorithm>
++#include <cstdio>
+ // raylib's GetWindowHandle returns the GLFWwindow on Linux; the Vulkan Xlib surface needs its X11 window.
+ extern "C" unsigned long glfwGetX11Window(void *window);
++// Declared here to keep Xlib's global macros out of the runtime.
++struct _XDisplay;
++extern "C" _XDisplay *glfwGetX11Display(void);
++extern "C" unsigned long XCreateSimpleWindow(_XDisplay *, unsigned long, int, int, unsigned, unsigned,
++                                             unsigned, unsigned long, unsigned long);
++extern "C" int XMapWindow(_XDisplay *, unsigned long);
++extern "C" int XResizeWindow(_XDisplay *, unsigned long, unsigned, unsigned);
++extern "C" int XSetWindowBackgroundPixmap(_XDisplay *, unsigned long, unsigned long);
++extern "C" int XSync(_XDisplay *, int);
+ // REO samples gamepads, keyboard and focus on this thread (runtime/input/linux_input.cpp).
+ // Weak, so runtime consumers without REO input still link.
+ void reoLinuxInputCapture(void *glfwWindow) __attribute__((weak));
+-void *ps2PresentationWindow(void *nativeWindow, int, int) {
++void *ps2PresentationWindow(void *nativeWindow, int width, int height) {
+     if (reoLinuxInputCapture)
+         reoLinuxInputCapture(nativeWindow);
+-    return nativeWindow ? reinterpret_cast<void *>(glfwGetX11Window(nativeWindow)) : nullptr;
++    if (!nativeWindow)
++        return nullptr;
++    // raylib's OpenGL surface already owns the GLFW window, and on native X11 the NVIDIA driver then
++    // refuses a Vulkan swapchain on it (VK_ERROR_NATIVE_WINDOW_IN_USE_KHR). As on Windows, present
++    // into a child window that OpenGL never touches. It selects no events, so X11 passes mouse input
++    // on to the GLFW window, which also keeps the keyboard focus. Destroyed with its parent.
++    static unsigned long parent = 0, child = 0;
++    static int childWidth = 0, childHeight = 0;
++    _XDisplay *display = glfwGetX11Display();
++    const unsigned long window = glfwGetX11Window(nativeWindow);
++    if (!display || !window)
++        return nullptr;
++    if (parent != window)
++    {
++        parent = window;
++        childWidth = std::max(width, 1);
++        childHeight = std::max(height, 1);
++        child = XCreateSimpleWindow(display, parent, 0, 0, unsigned(childWidth), unsigned(childHeight), 0, 0, 0);
++        XMapWindow(display, child);
++        // Black until the first frame, then no background: a resize must not flash.
++        XSetWindowBackgroundPixmap(display, child, 0);
++        // The presenter uses its own X connection; the window must exist before it is published.
++        XSync(display, 0);
++        std::fprintf(stderr, "[HOST-WINDOW] presentation child=0x%lx parent=0x%lx size=%dx%d\n", child, parent,
++                     childWidth, childHeight);
++    }
++    else if (width > 0 && height > 0 && (width != childWidth || height != childHeight))
++    {
++        childWidth = width;
++        childHeight = height;
++        XResizeWindow(display, child, unsigned(width), unsigned(height));
++        XSync(display, 0);
++    }
++    return reinterpret_cast<void *>(child);
+ }
+ #else
+ void *ps2PresentationWindow(void *nativeWindow, int, int) { return nativeWindow; }
