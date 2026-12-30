@@ -1,0 +1,16 @@
+--- a/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
+@@ -356,5 +356,13 @@
+ bool ps2HostTakeMouseDelta(int *dx, int *dy, int *wheel) { if (dx) *dx = 0; if (dy) *dy = 0; if (wheel) *wheel = 0; return false; }
+ unsigned ps2HostMouseButtons() { return 0; }
+ void ps2InstallModalRender(void *, void (*)()) {}
++#if defined(__linux__)
++// raylib's GetWindowHandle returns the GLFWwindow on Linux; the Vulkan Xlib surface needs its X11 window.
++extern "C" unsigned long glfwGetX11Window(void *window);
++void *ps2PresentationWindow(void *nativeWindow, int, int) {
++    return nativeWindow ? reinterpret_cast<void *>(glfwGetX11Window(nativeWindow)) : nullptr;
++}
++#else
+ void *ps2PresentationWindow(void *nativeWindow, int, int) { return nativeWindow; }
+ #endif
++#endif

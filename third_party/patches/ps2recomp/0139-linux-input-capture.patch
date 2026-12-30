@@ -1,0 +1,15 @@
+--- a/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
+@@ -359,7 +359,12 @@
+ #if defined(__linux__)
+ // raylib's GetWindowHandle returns the GLFWwindow on Linux; the Vulkan Xlib surface needs its X11 window.
+ extern "C" unsigned long glfwGetX11Window(void *window);
++// REO samples gamepads, keyboard and focus on this thread (runtime/input/linux_input.cpp).
++// Weak, so runtime consumers without REO input still link.
++void reoLinuxInputCapture(void *glfwWindow) __attribute__((weak));
+ void *ps2PresentationWindow(void *nativeWindow, int, int) {
++    if (reoLinuxInputCapture)
++        reoLinuxInputCapture(nativeWindow);
+     return nativeWindow ? reinterpret_cast<void *>(glfwGetX11Window(nativeWindow)) : nullptr;
+ }
+ #else
