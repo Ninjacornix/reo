@@ -27,21 +27,52 @@ public static class DiscImport {
     static readonly Dictionary<string, ImportManifest> manifests =
         new(StringComparer.OrdinalIgnoreCase);
     public static string ExpectedElf(Settings settings, string root) => ExpectedElf(settings.Game.Id);
-    static ImportManifest? Manifest(string folder) {
+    internal static ImportManifest? Manifest(string folder) {
         lock (manifests) {
             if (manifests.TryGetValue(folder, out var manifest))
                 return manifest;
             try {
-                manifest = JsonSerializer.Deserialize<ImportManifest>(
-                    File.ReadAllText(Path.Combine(folder, "import.json")));
+                string json = File.ReadAllText(Path.Combine(folder, "import.json"));
+                using var document = JsonDocument.Parse(json);
+                manifest = SharedReceipt(document.RootElement, folder) ??
+                           JsonSerializer.Deserialize<ImportManifest>(json);
             } catch (Exception error)
-                when (error is IOException or JsonException or UnauthorizedAccessException) {
+                when (error is IOException or JsonException or UnauthorizedAccessException or
+                          InvalidOperationException or KeyNotFoundException or FormatException) {
                 return null;
             }
             if (manifest != null)
                 manifests[folder] = manifest;
             return manifest;
         }
+    }
+    // tools/local_build/import_iso.py (development builds and the portable launchers) writes its
+    // own receipt. It names no game and records no file lengths: the game follows from the
+    // executable it lists, and its hash is checked like any other import's.
+    static ImportManifest? SharedReceipt(JsonElement root, string folder) {
+        if (!root.TryGetProperty("format", out var format) ||
+            format.ValueKind != JsonValueKind.Number || format.GetInt32() != 1 ||
+            !root.TryGetProperty("identity", out var identity))
+            return null;
+        string data = Path.Combine(folder, "data");
+        var files = root.GetProperty("files")
+                        .EnumerateArray()
+                        .Select(entry => {
+                            string name = entry.GetProperty("path").GetString()!;
+                            var file = new FileInfo(Path.Combine(data, name));
+                            return new ImportedFile(
+                                name, SafeRelative(name) && file.Exists ? file.Length : -1,
+                                entry.GetProperty("sha256").GetString()!);
+                        })
+                        .ToArray();
+        var game = new[] { GameDefinition.First, GameDefinition.Second }.FirstOrDefault(
+            definition => files.Any(file => file.Name == definition.ElfName));
+        if (game == null)
+            return null;
+        return new(1, game.Id, identity.GetProperty("source").GetString()!,
+                   identity.GetProperty("bytes").GetInt64(),
+                   DateTime.UnixEpoch.Ticks + identity.GetProperty("mtimeNs").GetInt64() / 100,
+                   root.GetProperty("elfSha256").GetString()!, files);
     }
     static bool Matches(ImportManifest? m, string source, FileInfo file, GameDefinition game,
                         string? expected = null) =>
@@ -84,12 +115,13 @@ public static class DiscImport {
              .Any(p => p is "" or "." or ".." || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0);
     public static Task<ImportedDisc> Ensure(string iso, GameDefinition game, string expectedElf,
                                             IProgress<ImportProgress>? progress = null,
-                                            CancellationToken cancel = default,
-                                            string? home = null) =>
-        Task.Run(() => Extract(iso, game, expectedElf, progress, cancel, home), cancel);
+                                            CancellationToken cancel = default, string? home = null,
+                                            string? existingImport = null) =>
+        Task.Run(() => Extract(iso, game, expectedElf, progress, cancel, home, existingImport),
+                 cancel);
     static ImportedDisc Extract(string iso, GameDefinition game, string expectedElf,
                                 IProgress<ImportProgress>? progress, CancellationToken cancel,
-                                string? home) {
+                                string? home, string? existingImport) {
         iso = Path.GetFullPath(iso);
         var source = new FileInfo(iso);
         progress?.Report(
@@ -98,6 +130,13 @@ public static class DiscImport {
         var verified = DiscValidation.Check(image, game, expectedElf, cancel);
         string elfHash = verified.Sha256;
         progress?.Report(new(1, 1, verified.Description, "Checking ISO"));
+        // The selected import may live outside this storage, as a development build's does.
+        if (!string.IsNullOrEmpty(existingImport) && Manifest(existingImport) is {} selected &&
+            Matches(selected, iso, source, game, expectedElf) &&
+            Complete(existingImport, selected, game))
+            return new(existingImport, Path.Combine(existingImport, "data", game.ElfName),
+                       selected.Files.Length, selected.Files.Sum(f => f.Length),
+                       true) { Verification = verified.Description };
         string parent = Path.Combine(home ?? Path.Combine(Settings.Home, "imports"), game.Id);
         Directory.CreateDirectory(parent);
         using var lease = new FileStream(Path.Combine(parent, "import.lock"), FileMode.OpenOrCreate,
