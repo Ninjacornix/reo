@@ -59,9 +59,15 @@ def stage(work, name, inputs, action, outputs, jobs=1):
     temporary.replace(receipt)
 
 
+def plan_file(kit):
+    """A native Linux kit carries only its own plan; every other kit uses compile-plan.json."""
+    linux = Path(kit) / "compile-plan-linux.json"
+    return linux if linux.is_file() else Path(kit) / "compile-plan.json"
+
+
 def game_profile(kit, requested=None):
     """Bind worker inputs to the selected kit, never to a File #1 default ELF."""
-    plan = json.loads((Path(kit) / "compile-plan.json").read_text())
+    plan = json.loads(plan_file(kit).read_text())
     game = plan.get("game", "file1")
     if game not in GAMES or (requested is not None and requested != game):
         raise ValueError("Requested game differs from this build kit")
@@ -81,7 +87,7 @@ def generation_staging_parent(kit, generated, work, output, *, compiler_environm
     parent = work / "generation-staging"
     if generated == work or not generated.is_relative_to(work):
         raise ValueError("Canonical generation escaped the owned work directory")
-    plan = json.loads(extended(kit / "compile-plan.json").read_text())
+    plan = json.loads(plan_file(extended(kit)).read_text())
     values = {"{kit}": str(kit), "{generated}": str(generated), "{work}": str(work),
               "{output}": str(output)}
     if plan.get("toolchain") == "llvm-mingw":

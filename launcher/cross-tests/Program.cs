@@ -37,6 +37,11 @@ try{PlatformPathsTests.Run(Check);}catch(Exception e){failures.Add("PlatformPath
 try{PlatformRuntimeTests.Run(Check);}catch(Exception e){failures.Add("PlatformRuntime: "+e);}
 if(args.Contains("--windows-services-check"))try{await WindowsServiceChecks.Run(Check);}catch(Exception e){failures.Add("WindowsServices: "+e);}
 try{await PlatformServicesTests.Run(Check);}catch(Exception e){failures.Add("PlatformServices: "+e);}
+if(OperatingSystem.IsLinux()){
+    try{await ExistingGameBuildTests.Run(Check);}catch(Exception e){failures.Add("ExistingGameBuild: "+e);}
+    try{await File2LauncherTests.Run(Check);}catch(Exception e){failures.Add("File2Launcher: "+e);}
+    try{await LocalGameBuildTests.Run(Check);}catch(Exception e){failures.Add("LocalGameBuild: "+e);}
+}
 if(OperatingSystem.IsWindows())try{UpdateTests.Run(Check);}catch(Exception e){failures.Add("Updates: "+e);}
 try{KeyboardInputTests.Run(Check);}catch(Exception e){failures.Add("KeyboardInput: "+e);}
 try{await OnlineUnlockTests.Run(Check);}catch(Exception e){failures.Add("OnlineUnlocks: "+e);}

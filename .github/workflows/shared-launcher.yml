@@ -38,6 +38,9 @@ jobs:
         run: python tools/launcher/check_reference.py
       - name: Shared core regression tests
         run: dotnet run --project launcher/cross-tests
+      - name: Linux package tests
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s tools/launcher -p 'test_*.py'
       - name: Publish common desktop
         run: dotnet publish launcher/desktop/Reo.Launcher.Desktop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o build-launcher/${{ matrix.rid }}
       - name: Linux controller bridge
