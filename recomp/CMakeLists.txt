@@ -1192,6 +1192,20 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
             PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
+        # Hand-written network sources share helper names in anonymous namespaces
+
+        # (world_sync.cpp and enemy_sync.cpp both define RamBytes and Layout).
+
+        get_target_property(_reo_network_sources ${TARGET_NAME} SOURCES)
+
+        list(FILTER _reo_network_sources INCLUDE REGEX "/network/native/[^/]+\\.cpp$")
+
+        set_source_files_properties(${_reo_network_sources}
+
+            TARGET_DIRECTORY ${TARGET_NAME}
+
+            PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+
         # Very large generated functions compile alone: merged, they spike a compiler
 
         # process to several GB.
