@@ -122,6 +122,15 @@ constexpr std::uint32_t world_joint_table = 0x820, head_joint = 21;
 constexpr std::uint32_t head_joint_pointer = world_joint_table + head_joint * sizeof(std::uint32_t);
 constexpr std::uint32_t joint_translation = 0x30;
 constexpr float standing_head_height = 162.f;
+
+// Scripted actions own the actor immediately, even while the view waits
+// out yield_delay. A crawl can also continue without a camera selection.
+constexpr bool allow_camera_controls(bool scripted, float head_height) {
+    return !scripted && head_height >= standing_head_height * 0.5f;
+}
+static_assert(allow_camera_controls(false, standing_head_height));
+static_assert(!allow_camera_controls(true, standing_head_height));
+static_assert(!allow_camera_controls(false, 45.f));
 // Free aim request from the camera: elevation units and the steady-clock ms it was set.
 std::atomic<int> free_aim_units{0};
 std::atomic<std::int64_t> free_aim_ms{0};
@@ -625,7 +634,10 @@ public:
         if (!tp.enabled && !tp.log) return;
         const auto& state = sequences.snapshot();
         const auto actor = state.actor;
-        if (actor >= primary_actors) return;
+        if (actor >= primary_actors) {
+            if (tp.enabled) { reo_pad_tap::set_aim_left(-1); free_aim_ms.store(0); }
+            return;
+        }
         const auto base = actors_at + actor_stride * actor;
         const auto position = g.get<t::Vector>(base + actor_position);
         const auto actor_angle = float(g.get<std::int16_t>(base + actor_yaw)) * yaw_turn;
@@ -649,7 +661,7 @@ public:
         }
         if (state.selection != 0 && float(tps.selection_frames) >= tp.yield_delay) {
             tps.active = false; tps.smoothed = false; ++tps.yielded;
-            reo::performance::request_crosshair(false); reo_pad_tap::set_aim_left(-1);
+            reo::performance::request_crosshair(false); reo_pad_tap::set_aim_left(-1); free_aim_ms.store(0);
             reo::performance::warp::clear();
             return;
         }
@@ -690,7 +702,9 @@ public:
         if (tps.yaw > 3.14159265f) tps.yaw -= 6.28318531f;
         if (tps.yaw < -3.14159265f) tps.yaw += 6.28318531f;
 
-        const bool aiming = (pad.pressed & reo_pad_tap::R1) != 0;
+        const auto head = pose_head(g, base, position);
+        const bool control = allow_camera_controls(state.selection != 0, head.y - position.y);
+        const bool aiming = control && (pad.pressed & reo_pad_tap::R1) != 0;
         reo::performance::request_crosshair(tp.crosshair != 0.f && (aiming || tps.first_person));
         const float cp = std::cos(tps.pitch), sp = std::sin(tps.pitch);
         const t::Vector forward{std::sin(tps.yaw) * cp, -sp, std::cos(tps.yaw) * cp};
@@ -700,7 +714,6 @@ public:
 
         // Follow the animated pose, including when a crouch or fall leaves the
         // actor origin at floor level. Blend toward the upper body as it lowers.
-        const auto head = pose_head(g, base, position);
         const float pose_drop = std::clamp(position.y + standing_head_height - head.y, 0.f, 145.f);
         const float horizontal_follow = std::clamp(pose_drop / 100.f, 0.f, 0.65f);
         const t::Vector pose_center{position.x + (head.x - position.x) * horizontal_follow,
@@ -798,7 +811,7 @@ public:
             reo_pad_tap::set_aim_left(elevation_degrees > -tp.aim_up ? 0x00 : elevation_degrees < -tp.aim_down ? 0xff : 0x80);
             ++tps.aim_frames;
             camera_move(sx, sy);
-        } else if (tp.face != 0.f) {
+        } else if (control && tp.face != 0.f) {
             free_aim_ms.store(0);
             const float magnitude = std::min(1.f, std::sqrt(sx * sx + sy * sy));
             const bool ahead = sy > 0.f && std::fabs(sx) <= sy * 0.6f;
