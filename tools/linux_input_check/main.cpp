@@ -26,7 +26,7 @@
 
 using namespace reo;
 
-// Simulated GLFW: the seven calls linux_input.cpp makes.
+// Simulated GLFW: the eight calls linux_input.cpp makes.
 namespace {
 struct Joystick {
     std::string name, guid;
@@ -34,7 +34,7 @@ struct Joystick {
     bool gamepad = true;
 };
 std::map<int, Joystick> joysticks;
-std::set<int> keys;
+std::set<int> keys, mouseButtons;
 bool windowFocused = true;
 int windowStorage = 0;
 int fullscreenToggles = 0;
@@ -51,6 +51,9 @@ void reoLinuxToggleFullscreen(void*) {
 
 int glfwGetKey(GLFWwindow*, int key) {
     return keys.count(key) ? GLFW_PRESS : GLFW_RELEASE;
+}
+int glfwGetMouseButton(GLFWwindow*, int button) {
+    return mouseButtons.count(button) ? GLFW_PRESS : GLFW_RELEASE;
 }
 int glfwGetWindowAttrib(GLFWwindow*, int attribute) {
     return attribute == GLFW_FOCUSED && windowFocused;
@@ -483,6 +486,29 @@ void rumbleDisabled() {
     CHECK(opened.empty());
 }
 
+// REO_LINUX_MOUSE_BUTTONS=14,11,16: left is Cross, right is R1, middle is unmapped.
+void mouseButtonsMapped() {
+    CHECK(neutral(sample()));
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT};
+    CHECK(sample().buttons == uint16_t(~PS2_CROSS) && sample().pressure[6] == 255);
+    mouseButtons = {GLFW_MOUSE_BUTTON_RIGHT};
+    CHECK(sample().buttons == uint16_t(~PS2_R1) && sample().pressure[9] == 255);
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT};
+    keys = {GLFW_KEY_W};
+    CHECK(sample().buttons == uint16_t(~(PS2_CROSS | PS2_R1 | PS2_UP)));
+    CHECK(neutral(sample(1)) && neutral(sample(0, false)));
+    keys.clear();
+    mouseButtons = {GLFW_MOUSE_BUTTON_MIDDLE};
+    CHECK(neutral(sample()));
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT};
+    windowFocused = false;
+    CHECK(neutral(sample()));
+}
+void mouseButtonsIgnored() {
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT, GLFW_MOUSE_BUTTON_MIDDLE};
+    CHECK(neutral(sample()));
+}
+
 struct Case {
     const char* name;
     std::function<void()> run;
@@ -506,6 +532,9 @@ const std::vector<Case> cases = {
     {"key code not a number",
      malformedKeys,
      {{"REO_LINUX_KEYS", "290,0,88,257,87,68,83,65,51,52,49,50,82,69,32,Q"}}},
+    {"mouse buttons", mouseButtonsMapped, {{"REO_LINUX_MOUSE_BUTTONS", "14,11,16"}}},
+    {"mouse unmapped by default", mouseButtonsIgnored, {}},
+    {"malformed mouse buttons", mouseButtonsIgnored, {{"REO_LINUX_MOUSE_BUTTONS", "14,11"}}},
     {"pad mapping",
      padMapping,
      {{"REO_LINUX_PAD_MAPPING", "0,1,2,3,4,5,6,7,8,9,10,11,16,14,13,8"}}},
@@ -545,9 +574,10 @@ int runCase(const Case& test) {
 } // namespace
 
 int main() {
-    for (const char* name : {"REO_LINUX_KEYS", "REO_LINUX_CAMERA_KEYS", "REO_LINUX_PAD_MAPPING",
-                             "REO_LINUX_SWAP_STICKS", "REO_LINUX_INVERT_RIGHT_Y",
-                             "REO_LINUX_DEADZONE", "REO_LINUX_INPUT_DEVICE", "REO_LINUX_RUMBLE"})
+    for (const char* name :
+         {"REO_LINUX_KEYS", "REO_LINUX_CAMERA_KEYS", "REO_LINUX_MOUSE_BUTTONS",
+          "REO_LINUX_PAD_MAPPING", "REO_LINUX_SWAP_STICKS", "REO_LINUX_INVERT_RIGHT_Y",
+          "REO_LINUX_DEADZONE", "REO_LINUX_INPUT_DEVICE", "REO_LINUX_RUMBLE"})
         unsetenv(name);
     unsigned failed = 0;
     // linux_input.cpp reads its configuration once, so every case has its own process.

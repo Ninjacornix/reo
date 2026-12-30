@@ -56,6 +56,8 @@ struct Configuration {
     std::array<int, 16> mapping{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     // Right stick up, down, left, right.
     std::array<int, 4> camera{GLFW_KEY_UP, GLFW_KEY_DOWN, GLFW_KEY_LEFT, GLFW_KEY_RIGHT};
+    // The PS2 button bit pressed by the left, right and middle mouse buttons; 16 leaves one unmapped.
+    std::array<int, 3> mouse{16, 16, 16};
     bool swapSticks = false, invertRightY = false;
     float deadzone = .15f;
     int device = -1; // -1 auto, -2 keyboard, otherwise gamepad index.
@@ -79,6 +81,7 @@ struct Configuration {
         };
         parse("REO_LINUX_KEYS", key, GLFW_KEY_LAST);
         parse("REO_LINUX_CAMERA_KEYS", camera, GLFW_KEY_LAST);
+        parse("REO_LINUX_MOUSE_BUTTONS", mouse, 16);
         if (const char* value = std::getenv("REO_LINUX_SWAP_STICKS"))
             swapSticks = *value == '1';
         if (const char* value = std::getenv("REO_LINUX_INVERT_RIGHT_Y"))
@@ -111,11 +114,11 @@ template <size_t N> std::string join(const std::array<int, N>& values) {
 void logConfiguration() {
     const auto& c = config();
     std::fprintf(stderr,
-                 "[INPUT-LINUX] keys=%s camera=%s mapping=%s deadzone=%d swapSticks=%d "
+                 "[INPUT-LINUX] keys=%s camera=%s mouse=%s mapping=%s deadzone=%d swapSticks=%d "
                  "invertRightY=%d device=%d rumble=%d\n",
-                 join(c.key).c_str(), join(c.camera).c_str(), join(c.mapping).c_str(),
-                 int(std::lround(c.deadzone * 100)), int(c.swapSticks), int(c.invertRightY),
-                 c.device, int(c.rumble));
+                 join(c.key).c_str(), join(c.camera).c_str(), join(c.mouse).c_str(),
+                 join(c.mapping).c_str(), int(std::lround(c.deadzone * 100)), int(c.swapSticks),
+                 int(c.invertRightY), c.device, int(c.rumble));
 }
 
 DualShock2State remap(const DualShock2State& source) {
@@ -191,6 +194,11 @@ DualShock2State keyboardPad(GLFWwindow* window, bool enterReserved) {
     for (unsigned bit = 0; bit < 16; ++bit)
         if (down(config().key[bit]))
             pad.buttons &= ~(1u << bit);
+    constexpr int mouseButtons[] = {GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT,
+                                    GLFW_MOUSE_BUTTON_MIDDLE};
+    for (unsigned i = 0; i < 3; ++i)
+        if (config().mouse[i] < 16 && glfwGetMouseButton(window, mouseButtons[i]) == GLFW_PRESS)
+            pad.buttons &= ~(1u << config().mouse[i]);
     const auto& camera = config().camera;
     pad.right_x = down(camera[2]) ? 0 : down(camera[3]) ? 255 : 128;
     pad.right_y = down(camera[0]) ? 0 : down(camera[1]) ? 255 : 128;
