@@ -64,6 +64,8 @@ enum class Game { File1, File2 };
 // Both games compact the four carried handles and the personal storage bank
 // separately (File 1 5F2330, File 2 610930). Keep both prefixes dense, never
 // move personal slot 0, and leave the toolbox, backpack and herb case alone.
+// Alyssa's lockpicks also live in that bank: reserve items go after them, and
+// the lockpicks (types 400 and up) are never counted or moved.
 struct InventoryControls {
     bool latched = false;
 
@@ -87,33 +89,34 @@ struct InventoryControls {
             int16_t(half(actor, second ? 0x540 : 0x544)) <= 0 || character == 4 || character >= 6)
             return false;
         auto* carried = actor + (second ? 0xc94 : 0xc84);
-        auto* reserve = carried + 5;
+        auto* bank = carried + 5;
+        constexpr unsigned bankSize = 31;
         const auto equipped = carried[-8], secondary = carried[-7];
         bool seen[256]{};
         unsigned types[256]{};
         for (unsigned i = 0; i < 36; ++i) {
             const unsigned h = carried[i];
             if (!h) continue;
-            if (i >= 8 || seen[h] || (i != 0 && i != 4 && i != 5 && !carried[i - 1])) return false;
+            if (seen[h] || (i != 0 && i != 4 && i != 5 && !carried[i - 1])) return false;
             const auto* item = ram + (second ? 0x3e1c20 : 0x3c5630) + h * 60;
             if (item[0] != 1 || item[2] != h) return false;
             seen[h] = true;
             types[h] = half(item, 6);
         }
         auto ammo = [&](unsigned h) { return types[h] >= 200 && types[h] < 300; };
-        unsigned held = 0, packed = 0, ordinary = 0;
+        unsigned held = 0, stored = 0, packed = 0, ordinary = 0;
         while (held < 4 && carried[held]) ++held;
-        while (packed < 3 && reserve[packed]) {
-            if (types[reserve[packed]] >= 400) return false;
-            if (!ammo(reserve[packed])) ++ordinary;
+        for (; stored < bankSize && bank[stored]; ++stored) {
+            if (types[bank[stored]] >= 400) continue;
+            if (!ammo(bank[stored])) ++ordinary;
             ++packed;
         }
         const bool store = direction == 4 || direction == 8; // Down or Left
         const bool ammoOnly = direction == 8 || direction == 2;
-        if (store ? packed == 3 : held == 4) return false;
-        auto* source = store ? carried : reserve;
-        auto* destination = store ? reserve : carried;
-        const unsigned count = store ? held : packed;
+        if (store ? packed >= 3 || stored == bankSize : held == 4) return false;
+        auto* source = store ? carried : bank;
+        auto* destination = store ? bank : carried;
+        const unsigned count = store ? held : stored;
         for (unsigned i = count; i > 0; --i) {
             const unsigned h = source[i - 1];
             if (h == equipped || h == secondary || types[h] >= 400) continue;
@@ -127,7 +130,7 @@ struct InventoryControls {
                 if (half(ram, info + 18) != types[h] || (word(ram, info) & 0x08000000u)) continue;
             }
             if (!ammo(h) && (ammoOnly || (store && ordinary >= 2))) continue;
-            destination[store ? packed : held] = h;
+            destination[store ? stored : held] = h;
             for (unsigned j = i; j < count; ++j) source[j - 1] = source[j];
             source[count - 1] = 0;
             return true;
