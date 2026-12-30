@@ -37,12 +37,17 @@ std::map<int, Joystick> joysticks;
 std::set<int> keys;
 bool windowFocused = true;
 int windowStorage = 0;
+int fullscreenToggles = 0;
 
 const Joystick* joystick(int jid) {
     const auto found = joysticks.find(jid);
     return found == joysticks.end() ? nullptr : &found->second;
 }
 } // namespace
+
+void reoLinuxToggleFullscreen(void*) {
+    ++fullscreenToggles;
+}
 
 int glfwGetKey(GLFWwindow*, int key) {
     return keys.count(key) ? GLFW_PRESS : GLFW_RELEASE;
@@ -241,6 +246,20 @@ void checkDefaultKeys() {
         CHECK(only(sample(), press));
     }
     keys.clear();
+}
+
+void fullscreenShortcut() {
+    keys = {GLFW_KEY_LEFT_CONTROL, GLFW_KEY_ENTER};
+    CHECK(neutral(sample()));
+    CHECK(neutral(sample()));
+    keys.erase(GLFW_KEY_LEFT_CONTROL);
+    CHECK(neutral(sample()));
+    CHECK(fullscreenToggles == 1);
+    keys.clear();
+    CHECK(neutral(sample()));
+    keys = {GLFW_KEY_ENTER};
+    CHECK(only(sample(), {GLFW_KEY_ENTER, PS2_START, -1}));
+    CHECK(fullscreenToggles == 1);
 }
 
 void keyboardDefaults() {
@@ -495,6 +514,7 @@ const std::vector<Case> cases = {
      {{"REO_LINUX_SWAP_STICKS", "1"},
       {"REO_LINUX_INVERT_RIGHT_Y", "1"},
       {"REO_LINUX_DEADZONE", "90"}}},
+    {"fullscreen shortcut", fullscreenShortcut, {}},
     {"keyboard only", keyboardDevice, {{"REO_LINUX_INPUT_DEVICE", "keyboard"}}},
     {"second gamepad only", secondGamepad, {{"REO_LINUX_INPUT_DEVICE", "1"}}},
     {"rumble", rumblePlays, {}},
