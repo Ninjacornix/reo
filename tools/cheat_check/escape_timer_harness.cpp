@@ -64,11 +64,19 @@ std::atomic<std::size_t> actualOwnerBindingCount{0};
 }
 struct Expiry { unsigned bank,id,value; };
 std::vector<Expiry> expiryCalls;
-unsigned checks=0,frameCalls=0,foreignCalls=0;
+unsigned checks=0,frameCalls=0,foreignCalls=0,drawCalls=0;
 void check(bool ok,const char* message) { ++checks;if(!ok)throw std::runtime_error(message); }
 void frame(uint8_t*,R5900Context* c,PS2Runtime*) { ++frameCalls;c->pc=GPR_U32(c,31); }
 void foreign(uint8_t*,R5900Context* c,PS2Runtime*) { ++foreignCalls;c->pc=GPR_U32(c,31); }
 #include "owned_escape_timer.inc"
+void draw(uint8_t*,R5900Context* c,PS2Runtime*) { ++drawCalls;c->pc=GPR_U32(c,31); }
+#if defined(REO_GAME_FILE2)
+void o2_006C4240_0x6c4240(uint8_t* r,R5900Context* c,PS2Runtime* p) { draw(r,c,p); }
+void o2_005D9700_0x5d9700(uint8_t* r,R5900Context* c,PS2Runtime* p) { draw(r,c,p); }
+#else
+void o2_00692C10_0x692c10(uint8_t* r,R5900Context* c,PS2Runtime* p) { draw(r,c,p); }
+void o2_005BA530_0x5ba530(uint8_t* r,R5900Context* c,PS2Runtime* p) { draw(r,c,p); }
+#endif
 
 int main(int argc,char** argv) {
     std::filesystem::path manifest;
@@ -89,7 +97,7 @@ int main(int argc,char** argv) {
         check(_wputenv_s(L"REO_CHEATS_FILE",manifest.c_str())==0,"Publish owned manifest path");
         install(runtime);
         check(builtinFlags==(InfiniteEscapeTime|MaxResultsPoints),"Production install parses points and escape manifest tokens together");
-        check(runtime.overlays.size()==1,"Production install registers one overlay entry");
+        check(runtime.overlays.size()==3,"Production install registers the timer service and both countdown displays");
         const auto& hook=runtime.overlays[0];
         check(hook.base==gameplayOverlayBase&&hook.magic==0x336f574d&&hook.idOffset==4&&hook.id==3&&
               hook.address==escapeTimerService&&hook.function==escapeTimers,"Production hook identifies gameplay overlay base, signature, ID and service");
@@ -135,13 +143,66 @@ int main(int argc,char** argv) {
         check(expiryCalls.size()==1&&expiryCalls[0].bank==0&&expiryCalls[0].id==0x122&&expiryCalls[0].value==1,"Original 1-to-0 expiry sets primary flag");
         call();
         check(expiryCalls.size()==2&&expiryCalls[1].bank==1&&expiryCalls[1].id==0x123&&expiryCalls[1].value==1,"Original alternate-bank expiry masks ID and sets flag");
+        // Draw timer i through the script operation, as opcode 133 does.
+        constexpr uint32_t payload=0x20000,record=0x30000;
+        auto showScript=[&](uint32_t i) {
+            store<uint32_t>(ram.data(),payload+8,i);const auto drawn=drawCalls;
+            ctx.pc=scriptCountdown;SET_GPR_U32(&ctx,4,payload);runtime.lookupFunction(ctx.pc)(ram.data(),&ctx,&runtime);
+            check(drawCalls==drawn+1&&ctx.pc==returnPc,"Script countdown display forwards the original once");
+        };
+        auto showRoom=[&] {
+            const auto drawn=drawCalls;
+            ctx.pc=roomCountdown;runtime.lookupFunction(ctx.pc)(ram.data(),&ctx,&runtime);
+            check(drawCalls==drawn+1&&ctx.pc==returnPc,"Room countdown display forwards the original once");
+        };
+        auto timer=[&](unsigned i) { return load<int16_t>(ram.data(),timers+i*2); };
         for(unsigned selected:{unsigned(InfiniteEscapeTime),unsigned(InfiniteEscapeTime|MaxResultsPoints)}) {
-            seed();builtinFlags=selected;const auto frozenRegisters=ctx;const auto frozenRam=ram;call();
-            check(ram==frozenRam,"Enabled production cheat leaves entire RAM byte-identical, including inactive and expired countdowns");
-            check(expiryCalls.empty(),"Enabled production cheat dispatches no expiry flags");
-            check(std::memcmp(ctx.r,frozenRegisters.r,sizeof(ctx.r))==0,"Enabled production cheat preserves all guest registers");
+            shownCountdowns={};seed();builtinFlags=selected;const auto before=ctx;call();preserved(before);
+            for(unsigned i=0;i<8;++i)check(timer(i)==(initial[i]>0?initial[i]-1:initial[i]),"Timers that are not on screen keep running with the cheat");
+            check(expiryCalls.size()==1&&expiryCalls[0].id==0x122,"An event timer still sets its flag with the cheat");
+            seed();showScript(2);showScript(6);
+            for(unsigned n=0;n<100;++n)call();
+            check(timer(2)==1&&timer(6)==60,"Countdowns on screen are held, even one tick before they expire");
+            check(timer(3)==0&&timer(4)==32667&&timer(0)==-1&&timer(1)==0&&timer(5)==-32768,"The other timers run or stay stopped");
+            check(expiryCalls.size()==1&&expiryCalls[0].bank==1&&expiryCalls[0].id==0x123,"Only the event timer sets its flag");
             check(load<uint32_t>(ram.data(),scriptWait)==47&&load<uint32_t>(ram.data(),elapsed)==9213,"Ordinary script wait and elapsed time remain untouched");
+            // The script sets the timer again for an event which is not on screen.
+            store<int16_t>(ram.data(),timers+12,5);for(unsigned n=0;n<5;++n)call();
+            check(timer(6)==0&&expiryCalls.size()==2&&expiryCalls[1].id==0x126,"A timer set again is released");
+            store<int16_t>(ram.data(),timers+12,90);call();check(timer(6)==89,"It runs until the game shows it again");
+            showScript(6);call();call();check(timer(6)==89,"A new countdown on screen is held");
+            // Same value for another event: the action differs.
+            store<uint16_t>(ram.data(),flags+12,0x55);call();check(timer(6)==88,"A timer with a new action is released");
+            // Switching the cheat off lets the countdown run; switching it on holds it once shown.
+            showScript(6);call();builtinFlags=0;call();call();check(timer(6)==86,"The countdown runs with the cheat off");
+            builtinFlags=selected;showScript(6);call();showScript(6);call();call();check(timer(6)==85,"The countdown is held again");
+            seed();shownCountdowns={};showScript(4);call();call();check(timer(4)==32766,"The largest value cannot overflow");
+            const auto ramBefore=ram;showScript(8);showScript(0xffffffffu);
+            store<uint32_t>(ram.data(),payload+8,load<uint32_t>(ramBefore.data(),payload+8));check(ram==ramBefore,"An invalid timer number is ignored");
         }
+        // Room records: +60/+64 name the timer, flag +6C picks one, flag +70 shows a glyph instead.
+        auto room=[&](uint32_t gate,bool second,bool glyph) {
+            shownCountdowns={};seed();builtinFlags=InfiniteEscapeTime;
+            store<uint32_t>(ram.data(),roomCountdownGate,gate);store<uint32_t>(ram.data(),roomCountdownRecord,record);
+            store<uint32_t>(ram.data(),record+0x60,6);store<uint32_t>(ram.data(),record+0x64,4);
+            store<uint32_t>(ram.data(),record+0x6c,37);store<uint32_t>(ram.data(),record+0x70,70);
+            store<uint32_t>(ram.data(),eventFlags+4,second?1u<<5:0);store<uint32_t>(ram.data(),eventFlags+8,glyph?1u<<6:0);
+            showRoom();call();call();
+        };
+        room(1,false,false);check(timer(6)==60&&timer(4)==32765,"Room countdown holds its first timer only");
+        room(1,true,false);check(timer(6)==58&&timer(4)==32766,"Room countdown holds its second timer only");
+        room(0,false,false);check(timer(6)==58,"A closed room display holds nothing");
+        room(1,false,true);check(timer(6)==58,"A room status glyph holds nothing");
+        store<uint32_t>(ram.data(),roomCountdownRecord,0);showRoom();
+#if defined(REO_GAME_FILE2)
+        for(uint16_t scenario:{0x1a,0x1b,0x1d,0x1e}) {
+            store<uint16_t>(ram.data(),0x30095a,scenario);room(1,false,false);
+            check(timer(6)==58,"File #2 scenarios with their own counters hold nothing");
+        }
+        store<uint16_t>(ram.data(),0x30095a,0x1c);room(1,false,false);check(timer(6)==60,"Other File #2 scenarios hold the timer");
+        store<uint16_t>(ram.data(),0x30095a,0);
+#endif
+        shownCountdowns={};
         seed();builtinFlags=MaxResultsPoints;call();
         check(load<int16_t>(ram.data(),timers+6)==1&&expiryCalls.size()==1,"Points cheat alone does not freeze escape countdowns");
         // A preempted original must finish its existing stack frame even if the
