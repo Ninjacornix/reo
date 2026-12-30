@@ -1,8 +1,11 @@
 #define GLFW_INCLUDE_NONE
-#define GLFW_EXPOSE_NATIVE_X11
 #include <GLFW/glfw3.h>
-#include <GLFW/glfw3native.h>
+#include <X11/Xlib.h>
 #include <cstdio>
+
+// glfw3native.h also includes Xrandr.h, which the Linux build kit does not carry.
+extern "C" Display* glfwGetX11Display(void);
+extern "C" Window glfwGetX11Window(GLFWwindow* window);
 
 // Ctrl+Enter, detected in linux_input.cpp on the window thread. The window manager owns the
 // fullscreen state, so it restores the previous size, position or maximized state by itself, and
