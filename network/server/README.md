@@ -30,7 +30,8 @@ account databases and credentials are not committed to this repository.
 
 ## Apply and test
 
-From this repository's root, using PowerShell, Git and Python 3.11 or newer:
+From this repository's root, using Git and Python 3.11 or newer. On Windows,
+in PowerShell:
 
 ```powershell
 git clone https://github.com/GrenderG/openSNAP.git build/server/openSNAP
@@ -45,6 +46,21 @@ $env:PYTHONPATH = "$(Resolve-Path '../rc2-component/source');$PWD"
 Pop-Location
 & build/server/openSNAP/.venv/Scripts/python.exe -B -m unittest discover -s network/server/tests -v
 Remove-Item Env:PYTHONPATH
+```
+
+On Linux, in a POSIX shell:
+
+```sh
+git clone https://github.com/GrenderG/openSNAP.git build/server/openSNAP
+git -C build/server/openSNAP checkout --detach 1014371ba70d1caa415a09b1fa39f550b1e9cb55
+python3 tools/local_build/export_server_source.py --checkout build/server/openSNAP --output build/server/rc2-component --root .
+
+python3 -m venv build/server/openSNAP/.venv
+build/server/openSNAP/.venv/bin/python -m pip install -r build/server/openSNAP/requirements.txt
+export PYTHONPATH="$PWD/build/server/rc2-component/source:$PWD/build/server/openSNAP"
+(cd build/server/openSNAP && .venv/bin/python -B -m unittest tests.test_outbreak_plugin tests.test_outbreak2_plugin tests.test_udp_reliability tests.test_udp_server_runtime -q)
+build/server/openSNAP/.venv/bin/python -B -m unittest discover -s network/server/tests -v
+unset PYTHONPATH
 ```
 
 The exporter uses an archive of the pinned commit, applies the complete patch
