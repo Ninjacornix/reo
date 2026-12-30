@@ -1,5 +1,12 @@
 # Dependency patches
 
+Patch `0142` maps VU0 control register 27 to CMSAR0, the `VCALLMSR` start address.
+The recompiler had it as XITOP, and `VCALLMSR` read it from `ctx->vi[27]`, past the
+16 integer registers. CTC2 and `VCALLMSR` now share `vu0_cmsar0`, CFC2 selector 7
+reads VI7, and integer register fields use their low four bits, as the hardware has
+16 registers. The complete 141-patch series reapplies at the recorded pin. A
+regenerated and rebuilt game is required.
+
 Patch `0141` makes the Linux game window follow the launcher's display settings,
 as `0112` and `0117` do on macOS. The window opens at `REO_WINDOW_WIDTH` x
 `REO_WINDOW_HEIGHT`, and `REO_FULLSCREEN=1` asks the window manager for fullscreen
