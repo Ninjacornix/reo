@@ -136,7 +136,7 @@ if(REO_BUILD_GPU_GS)
 
         get_filename_component(_stem "${_entry}" NAME)
 
-        if(APPLE)
+        if(NOT WIN32)
             list(APPEND _reo_gpu_libraries "${REO_PARALLEL_GS_BUILD}/parallel-gs/${_part}/lib${_stem}.a")
         else()
             list(APPEND _reo_gpu_libraries "${REO_PARALLEL_GS_BUILD}/parallel-gs/${_part}/Release/${_stem}.lib")
@@ -411,6 +411,8 @@ set(PS2RECOMP_LIBS
 
 if(APPLE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ReoMacOS.cmake")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ReoLinux.cmake")
 endif()
 
 if(WIN32)
@@ -435,6 +437,15 @@ set(REO_RUNTIME_SOURCES
     "${REO_RUNTIME_DIR}/cdvd/cdvd.cpp"
 
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # GLFW comes from raylib's bundled copy, the one PS2Recomp links.
+    set(REO_LINUX_INPUT_SOURCES "${REO_RUNTIME_DIR}/input/linux_input.cpp"
+        "${REO_RUNTIME_DIR}/input/linux_window.cpp")
+    list(APPEND REO_RUNTIME_SOURCES ${REO_LINUX_INPUT_SOURCES})
+    set_property(SOURCE ${REO_LINUX_INPUT_SOURCES} APPEND PROPERTY
+        INCLUDE_DIRECTORIES "${PS2RECOMP_BUILD}/_deps/raylib-src/src/external/glfw/include")
+endif()
 
 
 
@@ -911,14 +922,16 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
 
     target_link_libraries(${TARGET_NAME} PRIVATE ${PS2RECOMP_LIBS})
-    if(APPLE)
+    if(NOT WIN32)
         target_compile_options(${TARGET_NAME} PRIVATE -O2 -ffp-contract=off)
-        target_include_directories(${TARGET_NAME} PRIVATE "${PS2RECOMP_BUILD}/_deps/sse2neon-src")
-        target_compile_definitions(${TARGET_NAME} PRIVATE USE_SSE2NEON)
         target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/netcnf_profile.cpp")
         target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/snap_iop_transport.cpp")
         set_property(SOURCE overrides/reo_hw_bridge.cpp TARGET_DIRECTORY ${TARGET_NAME}
             APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
+    endif()
+    if(APPLE)
+        target_include_directories(${TARGET_NAME} PRIVATE "${PS2RECOMP_BUILD}/_deps/sse2neon-src")
+        target_compile_definitions(${TARGET_NAME} PRIVATE USE_SSE2NEON)
     endif()
 
     if(REO_BUILD_GPU_PARENT_NATURAL_HOOKS AND GAME_DEFINE STREQUAL "REO_GAME_FILE1")
@@ -942,6 +955,9 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
         APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
 
+    set_property(SOURCE overrides/reo_fast_memcard.cpp TARGET_DIRECTORY ${TARGET_NAME}
+        APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
+
     if(REO_BUILD_GPU_GS)
 
         set_property(SOURCE reo_bootstrap.cpp TARGET_DIRECTORY ${TARGET_NAME}
@@ -951,8 +967,6 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
         set_property(SOURCE reo_bootstrap.cpp TARGET_DIRECTORY ${TARGET_NAME}
 
             APPEND PROPERTY COMPILE_DEFINITIONS REO_HAVE_PARALLEL_GS=1)
-
-        if(WIN32 OR APPLE)
 
         reo_require_vulkan_shader_tools()
         set(_present_source "${CMAKE_CURRENT_SOURCE_DIR}/../tools/parallel_gs_backend")
@@ -994,8 +1008,6 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
             COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${TARGET_NAME}>/reo-gpu-present"
 
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_present_modules} "$<TARGET_FILE_DIR:${TARGET_NAME}>/reo-gpu-present")
-
-        endif()
 
         target_link_libraries(${TARGET_NAME} PRIVATE ${_reo_gpu_libraries})
         if(WIN32)
@@ -1192,6 +1204,20 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
             PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
+        # Hand-written network sources share helper names in anonymous namespaces
+
+        # (world_sync.cpp and enemy_sync.cpp both define RamBytes and Layout).
+
+        get_target_property(_reo_network_sources ${TARGET_NAME} SOURCES)
+
+        list(FILTER _reo_network_sources INCLUDE REGEX "/network/native/[^/]+\\.cpp$")
+
+        set_source_files_properties(${_reo_network_sources}
+
+            TARGET_DIRECTORY ${TARGET_NAME}
+
+            PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+
         # Very large generated functions compile alone: merged, they spike a compiler
 
         # process to several GB.
@@ -1236,6 +1262,7 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
         $<$<PLATFORM_ID:Windows>:REO_PLATFORM_WINDOWS>
         $<$<PLATFORM_ID:Darwin>:REO_PLATFORM_MACOS>
+        $<$<PLATFORM_ID:Linux>:REO_PLATFORM_LINUX>
 
         ${GAME_DEFINE}
 

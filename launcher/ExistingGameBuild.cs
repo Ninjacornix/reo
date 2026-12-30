@@ -20,18 +20,19 @@ public static partial class LocalGameBuild {
         cancel.ThrowIfCancellationRequested();
         executable = Path.GetFullPath(executable);
         if (!Path.GetFileName(executable)
-                 .Equals("reo_recomp.exe", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Choose reo_recomp.exe from a completed launcher build.");
+                 .Equals(ExecutableName(game), OperatingSystem.IsLinux() ? StringComparison.Ordinal
+                                                                         : StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Choose " + ExecutableName(game) + " from a completed launcher build.");
         string source = Path.GetDirectoryName(executable)!;
         string record = Inside(source, "local-build.json");
         if (!File.Exists(record))
             throw new IOException(
                 "This EXE has no local-build.json record. Select a completed launcher build and keep its entire build folder.");
-        var kit = ReadKit(KitFolder(root, game), expectedElf, cancel);
+        var kit = ReadKit(KitFolder(root, game), expectedElf, cancel, game);
         string kitHash = Sha(Path.Combine(KitFolder(root, game), ManifestName));
         progress?.Report(new(0, 0, "Checking build version, executable and companion files",
                              "Checking existing build"));
-        if (!Ready(source, kitHash, kit) || !File.Exists(executable) || !IsPe(executable))
+        if (!Ready(source, kitHash, kit) || !File.Exists(executable) || !IsNativeExecutable(executable))
             throw new IOException(
                 "This build is incompatible, incomplete or modified. Use a completed build for this launcher's game version and build kit, or import your ISO to compile it.");
         var receipt =

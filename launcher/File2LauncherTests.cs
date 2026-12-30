@@ -14,21 +14,21 @@ static class File2LauncherTests {
             File.WriteAllText(Path.Combine(root, "distribution.json"), "{}");
             string elf = Path.Combine(root, "synthetic.elf");
             File.WriteAllText(elf, "Synthetic input, no game bytes.");
-            LocalBuildKit WriteKit(string folder, string abi) {
+            LocalBuildKit WriteKit(string folder, string abi, string game) {
                 Directory.CreateDirectory(Path.Combine(root, folder));
                 string tool = Path.Combine(root, folder, "fixture.bin");
                 File.WriteAllText(tool, "Synthetic tool, never executed.");
-                var kit = new LocalBuildKit(1, abi, "win-x64", Sha(elf),
+                var kit = new LocalBuildKit(1, abi, LocalGameBuild.KitArchitecture, Sha(elf),
                     new[] { new BuildKitFile("fixture.bin", Sha(tool)) },
                     new[] { new LocalBuildStep("Fixture", "fixture.bin", new[] { "{output}" }) },
-                    new[] { "reo_recomp.exe" });
+                    new[] { LocalGameBuild.ExecutableName(game) });
                 File.WriteAllText(Path.Combine(root, folder, LocalGameBuild.ManifestName), JsonSerializer.Serialize(kit));
                 return kit;
             }
-            WriteKit("build-kit", "file1-fixture");
+            WriteKit("build-kit", "file1-fixture", "file1");
             check(LocalGameBuild.Available(root) && !LocalGameBuild.Available(root, "file2"),
                   "A File #1 kit does not advertise File #2 setup availability");
-            var second = WriteKit("build-kit-file2", "file2-fixture");
+            var second = WriteKit("build-kit-file2", "file2-fixture", "file2");
             check(LocalGameBuild.Available(root, "file2"), "File #2 discovers its separate kit");
             string cache = Path.Combine(root, "cache");
             string firstPath = LocalGameBuild.TargetPath(root, "file1", cache);
@@ -40,12 +40,8 @@ static class File2LauncherTests {
             Task<int> Runner(ProcessStartInfo start, CancellationToken cancel) {
                 runs++;
                 check(start.FileName.Contains("build-kit-file2"), "File #2 invokes only its selected kit tool");
-                var pe = new byte[128];
-                BitConverter.GetBytes((ushort)0x5a4d).CopyTo(pe, 0);
-                BitConverter.GetBytes(64).CopyTo(pe, 60);
-                BitConverter.GetBytes(0x00004550).CopyTo(pe, 64);
-                BitConverter.GetBytes((ushort)0x8664).CopyTo(pe, 68);
-                File.WriteAllBytes(Path.Combine(start.ArgumentList[0], "reo_recomp.exe"), pe);
+                File.WriteAllBytes(Path.Combine(start.ArgumentList[0], LocalGameBuild.ExecutableName("file2")),
+                                   NativeGameFixture.Executable());
                 return Task.FromResult(0);
             }
             async Task<string> Build() => await LocalGameBuild.EnsureVerified(root, disc, second.ElfSha256,

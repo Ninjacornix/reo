@@ -190,7 +190,9 @@ public partial class MainWindow {
         RefreshGameSourceUi();
         RefreshOriginalAssetExportUi();
         RefreshGameFilesUi();
-        ExistingBuildHint.Text = LocalBuildKit
+        ExistingBuildHint.Text = LocalBuildKit && OperatingSystem.IsLinux()
+            ? "Choose " + LocalGameBuild.ExecutableName(settings.Game.Id) + " from a compatible launcher build. Keep its entire folder, including local-build.json and shaders. Your selected ISO or game PAK is still required."
+            : LocalBuildKit
             ? "Choose reo_recomp.exe from a compatible launcher build. Keep its entire folder, including local-build.json, DLLs and shaders. Your selected ISO or game PAK is still required."
             : OperatingSystem.IsWindows()
             ? "Choose " + (settings.Game.Id == "file2" ? "reo_recomp_file2.exe" : "reo_recomp.exe") +
@@ -222,7 +224,7 @@ public partial class MainWindow {
                 ? "This package is missing setup files for " + settings.Game.Name + "."
             : DiscImport.Ready(settings) ? "Game data imported."
             : File.Exists(settings.GetGameSource())
-                ? (settings.UsesGamePak() ? "Import prepares verified game files from the PAK and builds the game once. It needs extra disk space for the game-data cache." : "Import copies the disc and builds the game once. It downloads build tools (about 173 MB) and can take a while.")
+                ? (settings.UsesGamePak() ? "Import prepares verified game files from the PAK and builds the game once. It needs extra disk space for the game-data cache." : "Import copies the disc and builds the game once. " + BuildToolsNote)
                 : (settings.UsesGamePak() ? "Choose PAK to start setup." : "Choose ISO to start setup. " + DiscValidation.RequiredFor(settings.Game.Id));
     }
     async void UseExistingBuild(object? sender, RoutedEventArgs e) {

@@ -1,0 +1,56 @@
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -50,6 +50,29 @@
+     using Send = void (*)(void *, SEL, void *);
+     reinterpret_cast<Send>(objc_msgSend)(window, sel_registerName("toggleFullScreen:"), nullptr);
+ }
++#elif defined(__linux__)
++#include <cstdio>
++extern "C" void *GetWindowHandle(void);
++extern "C" int GetCurrentMonitor(void);
++extern "C" int GetMonitorWidth(int monitor);
++extern "C" int GetMonitorHeight(int monitor);
++extern "C" int GetMonitorRefreshRate(int monitor);
++extern "C" void **glfwGetMonitors(int *count);
++extern "C" void glfwSetWindowMonitor(void *window, void *monitor, int x, int y, int width, int height, int refreshRate);
++// Ask the window manager for fullscreen in the monitor's current video mode. raylib's own toggles
++// either switch the monitor to a mode close to the window size or only resize an undecorated window.
++static void reoLinuxFullscreen()
++{
++    int count = 0;
++    void **monitors = glfwGetMonitors(&count);
++    const int monitor = GetCurrentMonitor();
++    void *window = GetWindowHandle();
++    if (!window || !monitors || monitor < 0 || monitor >= count)
++        return;
++    const int width = GetMonitorWidth(monitor), height = GetMonitorHeight(monitor);
++    glfwSetWindowMonitor(window, monitors[monitor], 0, 0, width, height, GetMonitorRefreshRate(monitor));
++    std::fprintf(stderr, "[HOST-WINDOW] fullscreen=1 monitor=%d size=%dx%d\n", monitor, width, height);
++}
+ #endif
+ #include "ps2_log.h"
+ #include "ps2_stubs.h"
+@@ -1359,7 +1382,7 @@
+             SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+             const char *panelEnv = std::getenv("REO_DEBUG_PANEL");
+             const bool panel = !reo_gpu_present::requested() && !(panelEnv && panelEnv[0] == '0');
+-#ifdef __APPLE__
++#if defined(__APPLE__) || defined(__linux__)
+             auto dimension = [](const char* name, int fallback) {
+                 const char* value = std::getenv(name);
+                 if (!value) return fallback;
+@@ -1370,10 +1393,14 @@
+             InitWindow(dimension("REO_WINDOW_WIDTH", HOST_WINDOW_WIDTH) + (panel ? kDebugPanelWidth : 0),
+                        dimension("REO_WINDOW_HEIGHT", HOST_WINDOW_HEIGHT), title);
+             const char* full = std::getenv("REO_FULLSCREEN");
++#ifdef __APPLE__
+             // Native macOS fullscreen: the window gets its own Space, as other Mac games do.
+             if (full && *full == '1') reoMacNativeFullscreen();
+             else reoMacActivate(GetWindowHandle());
+ #else
++            if (full && *full == '1') reoLinuxFullscreen();
++#endif
++#else
+             InitWindow(HOST_WINDOW_WIDTH + (panel ? kDebugPanelWidth : 0), HOST_WINDOW_HEIGHT, title);
+ #endif
+             SetExitKey(KEY_NULL); // Closing the OS window (including Alt+F4) owns exit.

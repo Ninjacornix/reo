@@ -18,11 +18,11 @@ static class LocalGameBuildTests {
         string Sha(string p) =>
             Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p))).ToLowerInvariant();
         var kit = new LocalBuildKit(
-            1, "synthetic-v1", "win-x64", Sha(elf),
+            1, "synthetic-v1", LocalGameBuild.KitArchitecture, Sha(elf),
             new[] { new BuildKitFile("tools/fixture.bin", Sha(tool)) },
             new[] { new LocalBuildStep("Compile fixture", "tools/fixture.bin",
                                        new[] { "{output}", "--jobs", "{jobs}" }) },
-            new[] { "reo_recomp.exe" });
+            new[] { LocalGameBuild.ExecutableName() });
         string manifest = Path.Combine(root, "build-kit", LocalGameBuild.ManifestName);
         void WriteKit(LocalBuildKit value) =>
             File.WriteAllText(manifest, JsonSerializer.Serialize(value));
@@ -36,13 +36,9 @@ static class LocalGameBuildTests {
                       int.TryParse(start.ArgumentList[2], out int workers) &&
                       workers is >= 1 and <= BuildResources.MaximumWorkers,
                   "native build receives bounded parallel worker count");
-            // A synthetic minimal PE header tests admission, not native game execution.
-            var pe = new byte[128];
-            BitConverter.GetBytes((ushort)0x5a4d).CopyTo(pe, 0);
-            BitConverter.GetBytes(64).CopyTo(pe, 60);
-            BitConverter.GetBytes(0x00004550).CopyTo(pe, 64);
-            BitConverter.GetBytes((ushort)0x8664).CopyTo(pe, 68);
-            File.WriteAllBytes(Path.Combine(start.ArgumentList[0], "reo_recomp.exe"), pe);
+            // A synthetic minimal header tests admission, not native game execution.
+            File.WriteAllBytes(Path.Combine(start.ArgumentList[0], LocalGameBuild.ExecutableName()),
+                               NativeGameFixture.Executable());
             return Task.FromResult(0);
         }
         async Task<string> Build(Func<ProcessStartInfo, CancellationToken, Task<int>>? runner =
@@ -59,6 +55,11 @@ static class LocalGameBuildTests {
                   "memory pressure limits parallel compilation");
             check(BuildResources.Select(128, 128 * gib) == BuildResources.MaximumWorkers,
                   "high-memory machines respect the maximum worker limit");
+            check(BuildResources.LinuxAvailable(new[] { "MemTotal:       32768000 kB",
+                                                        "MemAvailable:    8388608 kB" }) == 8 * gib &&
+                      BuildResources.LinuxAvailable(new[] { "MemTotal: 32768000 kB" }) == null &&
+                      BuildResources.LinuxAvailable(new[] { "MemAvailable: unknown" }) == null,
+                  "Linux available memory is read from meminfo or reported as unknown");
             string image = await Build();
             check(File.Exists(image) && calls == 1, "local build creates verified cache");
             check(await Build() == image && calls == 1,
@@ -69,6 +70,31 @@ static class LocalGameBuildTests {
             WriteKit(kit with { RuntimeAbi = "synthetic-v2" });
             string second = await Build();
             check(second != image && calls == 3, "runtime ABI change invalidates game cache");
+
+            async Task<bool> Refused(LocalBuildKit value,
+                                     Func<ProcessStartInfo, CancellationToken, Task<int>>? runner = null) {
+                WriteKit(value);
+                try { await Build(runner); } catch (IOException) { return true; }
+                return false;
+            }
+            string foreign = LocalGameBuild.KitArchitecture == "linux-x64" ? "win-x64" : "linux-x64";
+            check(await Refused(kit with { Architecture = foreign }) && calls == 3,
+                  "a kit for another system is refused before running the build");
+            check(await Refused(kit with { RuntimeAbi = "foreign-output" }, (start, _) => {
+                      File.WriteAllBytes(Path.Combine(start.ArgumentList[0], LocalGameBuild.ExecutableName()),
+                                         new byte[128]);
+                      return Task.FromResult(0);
+                  }) && !File.Exists(LocalGameBuild.TargetPath(root, home: cache)),
+                  "an output that is not a native executable is not published");
+            // Linux headers such as xt_mark.h and xt_MARK.h differ only in case.
+            string upper = Path.Combine(root, "build-kit", "tools", "FIXTURE.bin");
+            if (OperatingSystem.IsLinux())
+                File.WriteAllText(upper, "Second synthetic file, not executed.");
+            var casing = kit with { RuntimeAbi = "case-fixture", Files = new[] {
+                kit.Files[0], new BuildKitFile("tools/FIXTURE.bin", Sha(upper)) } };
+            check(await Refused(casing) != OperatingSystem.IsLinux(),
+                  "file names differing only in case are distinct on Linux and duplicates elsewhere");
+            calls = 3;
 
             WriteKit(kit with { RuntimeAbi = "failing-fixture" });
             bool failed = false;
@@ -120,6 +146,7 @@ static class LocalGameBuildTests {
             }
             check(wrongElf && calls == 3, "public build entry refuses synthetic unsupported ELF");
 
+            if (OperatingSystem.IsWindows()) {
             check(LocalGameBuild.DataFolderProblem(@"D:\Outbreak\data") == null &&
                       LocalGameBuild.DataFolderProblem(@"D:\" + new string('x', 160)) is { } message &&
                       message.Contains("shorter"),
@@ -134,6 +161,9 @@ static class LocalGameBuildTests {
             }
             check(deepRefused && calls == 3 && !Directory.Exists(tooDeep),
                   "A too-deep build folder is refused before running the build");
+            } else
+                check(LocalGameBuild.DataFolderProblem("/" + new string('x', 200)) == null,
+                      "The Windows path limit does not apply on other systems");
 
             // An update's build adopts the previous kit's objects; finished builds keep only those.
             string games = Path.Combine(root, "handoff", "file1");

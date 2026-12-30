@@ -79,8 +79,7 @@ public sealed class GameSession {
         graphicsReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         string sourceExe = settings.GetExe(), iso = settings.GetGameSource();
         var selectedGame = settings.Game;
-        bool localBuildKit=AppLayout.Packaged(root);
-        localBuildKit &= OperatingSystem.IsWindows();
+        bool localBuildKit = LocalGameBuild.BuildsLocally(root);
         if (!localBuildKit && !File.Exists(sourceExe))
             throw new FileNotFoundException(
                 "This game build is missing. Extract the complete release archive.");
