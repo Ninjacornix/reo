@@ -13,3 +13,6 @@ void rumble(uint32_t motors);
 
 // Called by PS2Recomp's Linux ps2PresentationWindow on the window thread, once per frame.
 void reoLinuxInputCapture(void* glfwWindow);
+// Ask the window manager to toggle fullscreen (linux_window.cpp). Weak, so the input checks link
+// without X11.
+void reoLinuxToggleFullscreen(void* glfwWindow) __attribute__((weak));
