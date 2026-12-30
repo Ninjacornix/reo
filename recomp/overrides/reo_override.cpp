@@ -2061,6 +2061,15 @@ PS2_REGISTER_GAME_OVERRIDE("RE Outbreak NTSC-U", "SLUS_207.65", 0x00100008, 0x00
 // same addresses in both executables (exact masked-hash matches, identical
 // sizes) and is skipped by generate_game.py --game file2 as for File #1.
 
+#if defined(REO_GAME_FILE2)
+// Read-only observer always delegates the original generated entry exactly once.
+extern void sub_0013C740_0x13c740(uint8_t*, R5900Context*, PS2Runtime*);
+static void reoFile2ActorInput(uint8_t* r, R5900Context* c, PS2Runtime* p) {
+    reo_performance::sample(r, c, p);
+    sub_0013C740_0x13c740(r, c, p);
+}
+#endif
+
 static void applyFile2Overrides(PS2Runtime& runtime) {
     printf("[REO] Applying RE Outbreak File #2 overrides (SLUS-20984, NTSC-U v1.05)\n");
 
@@ -2071,6 +2080,12 @@ static void applyFile2Overrides(PS2Runtime& runtime) {
     bind(runtime, 0x117818, ps2_stubs::sceSifBindRpc, "sceSifBindRpc (HLE)");
     bind(runtime, 0x117080, ps2_syscalls::SifInitRpc, "SifInitRpc (HLE)");
     bind(runtime, 0x1179E8, ps2_syscalls::sceSifCallRpc, "SifCallRpc (HLE)");
+
+#if defined(REO_GAME_FILE2)
+    if (reo_performance::ram) {
+        bind(runtime, reo_performance::File2.entry, reoFile2ActorInput, "original actor-input update count");
+    }
+#endif
 
     // CRI DTX server, as for File #1: the game binds the same sid 0x90000200
     // (observed: "unhandled sid=0x90000200 func=2", then the guest reports
