@@ -17,6 +17,17 @@ internal static class PlatformRuntime {
     };
     internal static int MacKey(int virtualKey)=>MacKeys.TryGetValue(virtualKey,out var key)?key:
         throw new IOException($"Key {virtualKey} has no macOS hardware mapping. Choose another key in Controls.");
+    static readonly Dictionary<int,int> LinuxKeys=new() {
+        [0]=0,[8]=259,[9]=258,[13]=257,[19]=284,[20]=280,[27]=256,[32]=32,[33]=266,[34]=267,[35]=269,[36]=268,
+        [37]=263,[38]=265,[39]=262,[40]=264,[45]=260,[46]=261,[106]=332,[107]=334,[109]=333,[110]=330,[111]=331,
+        [160]=340,[161]=344,[162]=341,[163]=345,[164]=342,[165]=346,
+        [186]=59,[187]=61,[188]=44,[189]=45,[190]=46,[191]=47,[192]=96,[219]=91,[220]=92,[221]=93,[222]=39
+    };
+    // GLFW key codes, as read by the Linux runtime: letters and digits keep their virtual-key values.
+    internal static int LinuxKey(int virtualKey)=>virtualKey is >='0' and <='9' or >='A' and <='Z'?virtualKey:
+        virtualKey is >=0x60 and <=0x69?320+virtualKey-0x60:virtualKey is >=0x70 and <=0x87?290+virtualKey-0x70:
+        LinuxKeys.TryGetValue(virtualKey,out var key)?key:
+        throw new IOException($"Key {virtualKey} has no Linux key mapping. Choose another key in Controls.");
     [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]static extern int CGGetOnlineDisplayList(uint capacity,[Out]uint[]? displays,out uint count);
     [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]static extern uint CGDisplayIsAsleep(uint display);
     internal static bool DisplayAvailable() {
@@ -32,6 +43,7 @@ internal static class PlatformRuntime {
         // The raylib host shows its developer panel (F1) unless told not to; RC1 players never see it.
         start.Environment["REO_DEBUG_PANEL"]="0";
         PublishLive(logs,settings);
+        if(OperatingSystem.IsLinux()){ConfigureInput(start,"REO_LINUX_",settings,controller,LinuxKey);return;}
         if(!OperatingSystem.IsMacOS())return;
         if(!DisplayAvailable())throw new IOException("No awake display is available. Wake the display and launch the game again.");
         var record=PlatformPaths.NativeRecord(root);
@@ -39,15 +51,19 @@ internal static class PlatformRuntime {
             ?? throw new IOException("The bundled MoltenVK driver is missing.");
         start.Environment["GRANITE_VULKAN_LIBRARY"]=driver;
         start.Environment["REO_PARALLEL_GS_DESCRIPTOR_BUFFER"]="0";
-        start.Environment["REO_MACOS_KEYS"]=string.Join(',',Ps2.Select(name=>MacKey(settings.Keyboard[name])));
-        start.Environment["REO_MACOS_CAMERA_KEYS"]=string.Join(',',InputMapping.Camera.Select(a=>MacKey(settings.Keyboard[a.Id])));
+        ConfigureInput(start,"REO_MACOS_",settings,controller,MacKey);
+    }
+    // The macOS and Linux runtimes read the same controls under their own prefix.
+    internal static void ConfigureInput(ProcessStartInfo start,string prefix,Settings settings,Controller controller,Func<int,int> key) {
+        start.Environment[prefix+"KEYS"]=string.Join(',',Ps2.Select(name=>key(settings.Keyboard[name])));
+        start.Environment[prefix+"CAMERA_KEYS"]=string.Join(',',InputMapping.Camera.Select(a=>key(settings.Keyboard[a.Id])));
         var profile=controller.SelectedDevice.Kind=="playstation"?settings.PlayStation:settings.Xbox;
-        start.Environment["REO_MACOS_DEADZONE"]=profile.DeadZone.ToString();
-        start.Environment["REO_MACOS_SWAP_STICKS"]=profile.SwapSticks?"1":"0";
-        start.Environment["REO_MACOS_INVERT_RIGHT_Y"]=profile.InvertRightY?"1":"0";
-        start.Environment["REO_MACOS_RUMBLE"]=settings.RumbleEnabled?"1":"0";
-        start.Environment["REO_MACOS_INPUT_DEVICE"]=controller.SelectedDevice.Kind=="keyboard"?"keyboard":controller.SelectedDevice.Id.StartsWith("xbox:")?controller.SelectedDevice.Id[5..]:"auto";
-        start.Environment["REO_MACOS_PAD_MAPPING"]=string.Join(',',Ps2.Select(name=>{
+        start.Environment[prefix+"DEADZONE"]=profile.DeadZone.ToString();
+        start.Environment[prefix+"SWAP_STICKS"]=profile.SwapSticks?"1":"0";
+        start.Environment[prefix+"INVERT_RIGHT_Y"]=profile.InvertRightY?"1":"0";
+        start.Environment[prefix+"RUMBLE"]=settings.RumbleEnabled?"1":"0";
+        start.Environment[prefix+"INPUT_DEVICE"]=controller.SelectedDevice.Kind=="keyboard"?"keyboard":controller.SelectedDevice.Id.StartsWith("xbox:")?controller.SelectedDevice.Id[5..]:"auto";
+        start.Environment[prefix+"PAD_MAPPING"]=string.Join(',',Ps2.Select(name=>{
             int code=profile.Buttons.GetValueOrDefault(name,InputMapping.PadDefaults()[name]);
             string? source=InputMapping.Actions.FirstOrDefault(a=>a.Code==code).Id;
             int index=Array.IndexOf(Ps2,source);return index<0?16:index;

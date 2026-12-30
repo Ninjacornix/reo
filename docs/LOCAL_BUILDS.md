@@ -181,6 +181,88 @@ would be a separate compatibility target, not evidence of a native Linux port.
 No Linux download should be offered until the same installation and room-route
 checks pass on Linux hardware.
 
+For development on x86-64 Linux, `tools/linux/build.py` builds File #1 the way
+`tools/macos/build.py` does on a Mac: pinned dependencies with the published patches,
+the GPU drawing controls, local game/overlay/VU generation and
+`build-linux/game/recomp/reo_recomp`. It needs Python 3.11+, Git, CMake, Ninja,
+Clang with lld, `glslangValidator`, `spirv-val`, the Vulkan headers (1.3.275 or newer) and
+loader, and the X11/OpenGL development libraries used by raylib. On Ubuntu 24.04 and Linux
+Mint 22 those include `libopengl-dev`, which provides `OpenGL::OpenGL`. Clang is required:
+PS2Recomp builds its runtime with IPO, and the game links that LLVM bitcode with lld.
+
+```sh
+python3 tools/linux/build.py --iso "iso/Resident Evil - Outbreak (v2.00).iso" --jobs 8
+python3 tools/linux/play.py
+```
+
+File #2 (NTSC-U v1.05, SLUS-20984) builds from its own ISO in the private workspace
+`build-linux/file2/`, as `tools/macos/build.py --game file2` does on a Mac (see
+[MACOS.md](MACOS.md)); File #1's generated files are untouched. It also needs `rsync`.
+
+```sh
+python3 tools/linux/build.py --game file2 --iso "iso/Resident Evil - Outbreak - File #2.iso" --jobs 8
+python3 tools/linux/play.py --game file2
+```
+
+`build-linux/linux-build.json` records the ISO, extracted data and executable of each
+built game. The game window and its Vulkan swapchain use X11, so Wayland desktops run it
+through Xwayland. Saves use `$XDG_DATA_HOME/OutbreakRecomp/memory-cards/default/data`
+(by default under `~/.local/share`). This is a developer build, not a Linux release.
+
+To join an openSNAP server (see [network/server/README.md](../network/server/README.md)),
+give its IPv4 address and a player name. As the launcher does, the script writes the network
+profile marker on the memory card and answers the game's automatic sign-in: it registers the
+account on the server's sign-up page (TCP 10128, or `--signup-port`) and keeps the password
+in Secret Service through `secret-tool`, under the entry the launcher uses on Linux. On the
+PC that runs the server, add `--coop-local-server`.
+
+```sh
+python3 tools/linux/play.py --coop-host 192.168.1.20 --coop-username Kevin_1
+```
+
+### Exporting the Linux build kit
+
+`tools/local_build/export_linux.py` turns a completed `tools/linux/build.py` build into a
+linux-x64 kit for one game. It takes the units, definitions and dependency versions from that
+build, compiles the recompiler and the third-party libraries with the kit's own Clang, and
+writes `compile-plan-linux.json`. Sources derived from the disc are left out: the kit
+regenerates them from the player's ISO. Save the three pinned archives in one folder first;
+the script names the URL of any that is missing and checks every SHA-256.
+
+| Part | Archive |
+|---|---|
+| Clang, lld, `llvm-ar`, libc++ | xPack clang 21.1.8-1 |
+| Sysroot | Chromium `debian_bullseye_amd64` |
+| Python | python-build-standalone 3.14.11+20261215 |
+
+```sh
+python3 tools/local_build/export_linux.py --game file1 --build build-linux --archives build-linux-kit/archives --output build-linux-kit/file1
+python3 tools/local_build/seal_linux.py --kit build-linux-kit/file1
+```
+
+`tools/local_build/linux_sdk/sources.json` pins the licence and exact source of every
+third-party component in the kit. The exporter downloads what it needs into `archives/sources`
+and writes `notices/linux-components.json`, which lists each component's files, licence texts
+and sources. LGPL sources (glibc, libxcrypt, libiconv) are copied to `notices/sources`; the
+rest are cited by URL and SHA-256. `seal_linux.py` refuses a kit with a third-party file that
+has no licence or source recorded. To repeat that check alone:
+
+```sh
+python3 tools/local_build/linux_sources.py --kit build-linux-kit/file1
+```
+
+The sealed kit builds the game from an extracted disc without a system compiler:
+
+```sh
+kit=build-linux-kit/file1
+$kit/tools/python/bin/python3 -B $kit/tools/local_build/build_game.py --kit $kit --disc DISC --work WORK --output OUTPUT --jobs 8
+```
+
+The universal launcher runs the same step. A published launcher with a `distribution.json`
+beside it is a packaged install: put the sealed kits next to it as `build-kit` (File #1) and
+`build-kit-file2` (File #2). Setup imports the ISO, checks every kit file, compiles into the
+data folder (`local-games`) and starts the result; later starts reuse it until the kit changes.
+
 ## Publication checks
 
 Run `python tools/publication_audit.py --history`. This rejects known excluded

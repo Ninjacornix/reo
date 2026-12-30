@@ -15,6 +15,7 @@ internal static class PlatformServices {
             return new(Resolve("executable"),Resolve("source"),["--server-worker"]);
         }
         string source=Path.Combine(root,"build-macos","opensnap-source"),python=Path.Combine(root,"build-macos","launcher-env","bin","python");
+        if(OperatingSystem.IsLinux()){source=Path.Combine(root,"build","server","rc2-component","source");python=Path.Combine(root,"build","server","openSNAP",".venv","bin","python");}
         if(File.Exists(python)&&File.Exists(Path.Combine(source,"run.py")))return new(python,source,["-u",Path.Combine(root,"network","server","worker.py"),"--server-worker"]);
         throw new IOException("The bundled server runtime is missing. Build the shared launcher package, including its server tools.");
     }

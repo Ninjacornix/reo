@@ -31,8 +31,7 @@ internal static class BackgroundVideos {
     internal static async Task<string[]> Prepare(string import, string game, string home, CancellationToken cancel,
                                                   IProgress<ImportProgress>? progress = null) {
         // Only derive assets from an import verified for this exact game revision.
-        var imported = JsonSerializer.Deserialize<ImportManifest>(
-            await File.ReadAllTextAsync(Path.Combine(import, "import.json"), cancel));
+        var imported = DiscImport.Manifest(import);
         if (imported is not { Version: 1 } || imported.Game != game || imported.ElfSha256 != DiscImport.ExpectedElf(game))
             return Array.Empty<string>();
         string folder = Folder(import);
