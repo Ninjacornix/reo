@@ -142,6 +142,48 @@ inline void setHalf(uint8_t* r, uint32_t a, uint16_t v) {
 inline void setWord(uint8_t* r, uint32_t a, uint32_t v) {
     std::memcpy(r + a, &v, 4);
 }
+// Holds the script countdowns the game shows on screen. The same eight timers also pace ordinary
+// events, which never finish if they are held too.
+class ShownCountdowns {
+  public:
+    static constexpr uint32_t count = 8;
+    void show(uint32_t index) {
+        if (index < count && !timers[index].shown)
+            timers[index] = {true, false, 0, 0};
+    }
+    // Call before the original service: it takes back the tick added here. Returns the timers
+    // that started being held.
+    unsigned hold(uint8_t* r, uint32_t countdowns, uint32_t actions) {
+        unsigned started = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            auto& timer = timers[i];
+            if (!timer.shown)
+                continue;
+            const uint16_t value = half(r, countdowns + i * 2), action = half(r, actions + i * 2);
+            // Stopped, or set again by the script, maybe for something else: release it until the
+            // game shows it again.
+            if (int16_t(value) <= 0 ||
+                (timer.held && (value != timer.value || action != timer.action))) {
+                timer.shown = false;
+                continue;
+            }
+            if (!timer.held)
+                started |= 1u << i;
+            const bool room = value < 0x7fff;
+            timer = {true, room, value, action};
+            if (room)
+                setHalf(r, countdowns + i * 2, uint16_t(value + 1));
+        }
+        return started;
+    }
+
+  private:
+    struct Timer {
+        bool shown = false, held = false;
+        uint16_t value = 0, action = 0;
+    };
+    Timer timers[count];
+};
 struct BuiltinResult {
     bool active = false;
     bool unlocks = false;

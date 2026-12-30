@@ -58,6 +58,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "reo_hw_bridge.h"
+#include "runtime/assets/overlay.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -224,6 +225,21 @@ bool components(const std::string& path, std::array<std::string, 8>& parts, size
 DiscFile search(uint8_t* rdram, R5900Context* ctx, const std::string& path) {
     if (const auto it = files.find(path); it != files.end()) return it->second;
     DiscFile file;
+    // An enabled asset pack mounts its rebuilt archive at a virtual sector range
+    // (CDVD::search_file reports it), while the ISO directory still names the
+    // original extent. Use the same lookup as the game, or member reads would mix
+    // the rebuilt AFS table with the original archive's bytes.
+    if (const auto* archive = reo::assets::active ? reo::assets::active->find(path) : nullptr) {
+        file.found = true;
+        file.lsn = archive->lba;
+        file.bytes = static_cast<uint32_t>(archive->file.size);
+        files[path] = file;
+        if (verbose())
+            std::fprintf(stderr,
+                         "[FAST-LOAD] disc file \"%s\" -> asset pack archive lsn=%u bytes=%u\n",
+                         path.c_str(), file.lsn, file.bytes);
+        return file;
+    }
     auto* bridge = ReoHwBridge::instance();
     std::array<std::string, 8> parts;
     size_t count = 0;
