@@ -5,6 +5,8 @@ endif()
 add_compile_options(-msse4.1)
 find_package(OpenGL REQUIRED COMPONENTS OpenGL GLX)
 find_package(Threads REQUIRED)
+# PS2Recomp builds libps2_runtime.a with IPO, so its objects are LLVM bitcode that GNU ld cannot read.
+add_link_options(-fuse-ld=lld)
 set(PS2RECOMP_LIBS
     "${PS2RECOMP_BUILD}/ps2xRuntime/libps2_runtime.a"
     "${PS2RECOMP_BUILD}/_deps/raylib-build/raylib/libraylib.a"
