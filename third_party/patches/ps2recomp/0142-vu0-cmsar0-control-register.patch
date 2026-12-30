@@ -1,0 +1,241 @@
+diff --git a/ps2xRecomp/include/ps2recomp/instructions.h b/ps2xRecomp/include/ps2recomp/instructions.h
+--- a/ps2xRecomp/include/ps2recomp/instructions.h
++++ b/ps2xRecomp/include/ps2recomp/instructions.h
+@@ -682,7 +682,6 @@ namespace ps2recomp
+         // Add missing registers
+         VU0_CR_VPU_STAT = 2,   // VPU-STAT register
+         VU0_CR_TPC = 6,        // T (program counter) register
+-        VU0_CR_CMSAR0 = 7,     // Call/return address 0
+         VU0_CR_FBRST = 8,      // VIF/VU reset register
+         VU0_CR_VPU_STAT2 = 9,  // VPU-STAT register 2
+         VU0_CR_TPC2 = 10,      // T (program counter) register 2
+@@ -698,7 +697,7 @@ namespace ps2recomp
+         VU0_CR_INFO = 21,      // Information register
+         VU0_CR_CLIP2 = 22,     // Clipping flags register 2
+         VU0_CR_P = 26,         // P register
+-        VU0_CR_XITOP = 27,     // XITOP register
++        VU0_CR_CMSAR0 = 27,    // VCALLMSR start address, in 8-byte instructions
+         VU0_CR_ITOP = 28,      // ITOP register
+         VU0_CR_TOP = 29        // TOP register
+     };
+diff --git a/ps2xRecomp/src/lib/code_generator.cpp b/ps2xRecomp/src/lib/code_generator.cpp
+--- a/ps2xRecomp/src/lib/code_generator.cpp
++++ b/ps2xRecomp/src/lib/code_generator.cpp
+@@ -103,6 +103,12 @@ namespace ps2recomp
+ 
+ namespace ps2recomp
+ {
++    // VU integer register fields are 5 bits wide but select one of 16 registers.
++    static unsigned viIndex(uint8_t field)
++    {
++        return field & 0xFu;
++    }
++
+     static uint32_t buildAbsoluteJumpTarget(uint32_t address, uint32_t target)
+     {
+         return ((address + 4) & 0xF0000000u) | (target << 2);
+@@ -2363,8 +2369,8 @@ namespace ps2recomp
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_clip_flags);", rt);
+             case VU0_CR_TPC:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_tpc);", rt);
+-            case VU0_CR_CMSAR0:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_cmsar0);", rt);
++            case 7: // Integer register VI7
++                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vi[7]);", rt);
+             case VU0_CR_FBRST:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_fbrst);", rt);
+             case VU0_CR_VPU_STAT2:
+@@ -2395,8 +2401,8 @@ namespace ps2recomp
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_clip_flags2);", rt);
+             case VU0_CR_P:
+                 return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->vu0_p, sizeof(bits)); SET_GPR_U32(ctx, {}, bits); }}", rt);
+-            case VU0_CR_XITOP: // Maybe this does not exist, maybe we handle to vu0_itop
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_xitop);", rt);
++            case VU0_CR_CMSAR0:
++                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_cmsar0);", rt);
+             case VU0_CR_ITOP:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_itop);", rt);
+             case VU0_CR_TOP:
+@@ -2430,8 +2436,6 @@ namespace ps2recomp
+                 return fmt::format("{{ uint32_t tmp = GPR_U32(ctx, {}); std::memcpy(&ctx->vu0_i, &tmp, sizeof(tmp)); }}", rt);
+             case VU0_CR_TPC:
+                 return fmt::format("ctx->vu0_tpc = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_CMSAR0:
+-                return fmt::format("ctx->vu0_cmsar0 = GPR_U32(ctx, {});", rt);
+             case VU0_CR_FBRST:
+                 return fmt::format("ctx->vu0_fbrst = GPR_U32(ctx, {});", rt);
+             case VU0_CR_VPU_STAT2:
+@@ -2462,8 +2466,8 @@ namespace ps2recomp
+                 return fmt::format("ctx->vu0_clip_flags2 = GPR_U32(ctx, {});", rt);
+             case VU0_CR_P:
+                 return fmt::format("{{ uint32_t tmp = GPR_U32(ctx, {}); std::memcpy(&ctx->vu0_p, &tmp, sizeof(tmp)); }}", rt);
+-            case VU0_CR_XITOP:
+-                return fmt::format("ctx->vu0_xitop = GPR_U32(ctx, {}) & 0x3FF;", rt);
++            case VU0_CR_CMSAR0:
++                return fmt::format("ctx->vu0_cmsar0 = GPR_U32(ctx, {});", rt);
+             case VU0_CR_ITOP:
+                 return fmt::format("ctx->vu0_itop = GPR_U32(ctx, {}) & 0x3FF;", rt);
+             case VU0_CR_TOP:
+@@ -3168,7 +3172,7 @@ namespace ps2recomp
+     std::string CodeGenerator::translateVU_VMTIR(const Instruction &inst)
+     {
+         uint8_t fsf = inst.vectorInfo.fsf;
+-        return fmt::format("{{ uint32_t bits; float src = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); std::memcpy(&bits, &src, sizeof(bits)); ctx->vi[{}] = (uint16_t)(bits & 0xFFFF); }}", inst.rd, inst.rd, fsf, inst.rt);
++        return fmt::format("{{ uint32_t bits; float src = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); std::memcpy(&bits, &src, sizeof(bits)); ctx->vi[{}] = (uint16_t)(bits & 0xFFFF); }}", inst.rd, inst.rd, fsf, viIndex(inst.rt));
+     }
+ 
+     std::string CodeGenerator::translateVU_VMFIR(const Instruction &inst)
+@@ -3178,7 +3182,7 @@ namespace ps2recomp
+                            "__m128 res = _mm_set1_ps(val); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+-                           inst.rd,
++                           viIndex(inst.rd),
+                            (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0,
+                            (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0,
+                            inst.rt, inst.rt);
+@@ -3186,38 +3190,38 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VILWR(const Instruction &inst)
+     {
+-        return fmt::format("{{ uint32_t addr = (uint32_t)(ctx->vi[{}] << 2) & 0x3FFC; ctx->vi[{}] = static_cast<uint16_t>(READ32(addr)); }}", inst.rd, inst.rt); // VILWR.<f> vit, (vis)
++        return fmt::format("{{ uint32_t addr = (uint32_t)(ctx->vi[{}] << 2) & 0x3FFC; ctx->vi[{}] = static_cast<uint16_t>(READ32(addr)); }}", viIndex(inst.rd), viIndex(inst.rt)); // VILWR.<f> vit, (vis)
+     }
+ 
+     std::string CodeGenerator::translateVU_VISWR(const Instruction &inst)
+     {
+-        return fmt::format("{{ uint32_t addr = (uint32_t)(ctx->vi[{}] << 2) & 0x3FFC; WRITE32(addr, (uint32_t)ctx->vi[{}]); }}", inst.rd, inst.rt); // VISWR.<f> vit, (vis)
++        return fmt::format("{{ uint32_t addr = (uint32_t)(ctx->vi[{}] << 2) & 0x3FFC; WRITE32(addr, (uint32_t)ctx->vi[{}]); }}", viIndex(inst.rd), viIndex(inst.rt)); // VISWR.<f> vit, (vis)
+     }
+ 
+     std::string CodeGenerator::translateVU_VIADD(const Instruction &inst)
+     {
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] + ctx->vi[{}];", inst.sa, inst.rd, inst.rt); // vid, vis, vit
++        return fmt::format("ctx->vi[{}] = ctx->vi[{}] + ctx->vi[{}];", viIndex(inst.sa), viIndex(inst.rd), viIndex(inst.rt)); // vid, vis, vit
+     }
+ 
+     std::string CodeGenerator::translateVU_VISUB(const Instruction &inst)
+     {
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] - ctx->vi[{}];", inst.sa, inst.rd, inst.rt); // vid, vis, vit
++        return fmt::format("ctx->vi[{}] = ctx->vi[{}] - ctx->vi[{}];", viIndex(inst.sa), viIndex(inst.rd), viIndex(inst.rt)); // vid, vis, vit
+     }
+ 
+     std::string CodeGenerator::translateVU_VIADDI(const Instruction &inst)
+     {
+         int32_t imm5 = (inst.sa & 0x10) ? static_cast<int32_t>(inst.sa | ~0x1F) : static_cast<int32_t>(inst.sa);
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] + {};", inst.rt, inst.rd, imm5); // vit, vis, imm5
++        return fmt::format("ctx->vi[{}] = ctx->vi[{}] + {};", viIndex(inst.rt), viIndex(inst.rd), imm5); // vit, vis, imm5
+     }
+ 
+     std::string CodeGenerator::translateVU_VIAND(const Instruction &inst)
+     {
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] & ctx->vi[{}];", inst.sa, inst.rd, inst.rt); // vid, vis, vit
++        return fmt::format("ctx->vi[{}] = ctx->vi[{}] & ctx->vi[{}];", viIndex(inst.sa), viIndex(inst.rd), viIndex(inst.rt)); // vid, vis, vit
+     }
+ 
+     std::string CodeGenerator::translateVU_VIOR(const Instruction &inst)
+     {
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] | ctx->vi[{}];", inst.sa, inst.rd, inst.rt); // vid, vis, vit
++        return fmt::format("ctx->vi[{}] = ctx->vi[{}] | ctx->vi[{}];", viIndex(inst.sa), viIndex(inst.rd), viIndex(inst.rt)); // vid, vis, vit
+     }
+ 
+     std::string CodeGenerator::translateVU_VCALLMS(const Instruction &inst)
+@@ -3235,19 +3239,16 @@ namespace ps2recomp
+             target_byte_addr, target_byte_addr);
+     }
+ 
+-    std::string CodeGenerator::translateVU_VCALLMSR(const Instruction &inst)
++    std::string CodeGenerator::translateVU_VCALLMSR(const Instruction &)
+     {
+-        // VCALLMSR calls a VU0 microprogram at address stored in integer register
+-        uint8_t vis_reg_idx = inst.rd; // Source integer register (vis)
+-
+-        return fmt::format(
+-            "{{ "
+-            "    uint16_t instr_index = ctx->vi[{}] & 0x1FF; "             // Get instruction index from VI[IS], mask to 9 bits
+-            "    uint32_t target_byte_addr = (uint32_t)instr_index << 3; " // Convert to byte address
+-            "    ctx->vu0_pc = target_byte_addr; "
+-            "    runtime->vu0StartMicroProgram(rdram, ctx, target_byte_addr); "
+-            "}}",
+-            vis_reg_idx);
++        // VCALLMSR calls a VU0 microprogram at the address in CMSAR0 (control register 27),
++        // which is not one of the 16 integer registers in ctx->vi.
++        return "{ "
++               "    uint16_t instr_index = ctx->vu0_cmsar0 & 0x1FF; "         // Instruction index, mask to 9 bits
++               "    uint32_t target_byte_addr = (uint32_t)instr_index << 3; " // Convert to byte address
++               "    ctx->vu0_pc = target_byte_addr; "
++               "    runtime->vu0StartMicroProgram(rdram, ctx, target_byte_addr); "
++               "}";
+     }
+ 
+     std::string CodeGenerator::translateVU_VRNEXT(const Instruction &inst)
+@@ -3859,7 +3860,7 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VLQI(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
++        unsigned vis = viIndex(inst.rd);
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+         return fmt::format("{{ uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+                            "__m128 res = _mm_castsi128_ps(READ128(addr)); "
+@@ -3875,7 +3876,7 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VSQI(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
++        unsigned vis = viIndex(inst.rd);
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+         return fmt::format("{{ uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+                            "__m128i old_val = READ128(addr); "
+@@ -3891,7 +3892,7 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VLQD(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
++        unsigned vis = viIndex(inst.rd);
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+         return fmt::format("{{ ctx->vi[{}] = (ctx->vi[{}] - 1) & 0x3FF; "
+                            "uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+@@ -3907,7 +3908,7 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VSQD(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
++        unsigned vis = viIndex(inst.rd);
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+         return fmt::format("{{ ctx->vi[{}] = (ctx->vi[{}] - 1) & 0x3FF; "
+                            "uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+diff --git a/ps2xTest/src/code_generator_tests.cpp b/ps2xTest/src/code_generator_tests.cpp
+--- a/ps2xTest/src/code_generator_tests.cpp
++++ b/ps2xTest/src/code_generator_tests.cpp
+@@ -629,6 +629,30 @@ void register_code_generator_tests()
+             }
+         });
+ 
++        tc.Run("VCALLMSR starts at the address CTC2 wrote to CMSAR0", [](TestCase &t) {
++            CodeGenerator gen({}, {});
++            const auto translate=[&](uint32_t word) {
++                Instruction inst{};
++                inst.raw=word;inst.opcode=word>>26;inst.rs=(word>>21)&31;
++                inst.rt=(word>>16)&31;inst.rd=(word>>11)&31;
++                inst.sa=(word>>6)&31;inst.function=word&63;
++                return gen.translateInstruction(inst);
++            };
++            // The game's own pair: CTC2 a0,VI27 and VCALLMSR VI27.
++            t.Equals(translate(0x48C4D800u),std::string("ctx->vu0_cmsar0 = GPR_U32(ctx, 4);"),
++                     "CTC2 selector 27 writes CMSAR0");
++            const auto call=translate(0x4A00D839u);
++            t.IsTrue(call.find("ctx->vu0_cmsar0 & 0x1FF")!=std::string::npos,"VCALLMSR reads CMSAR0");
++            t.IsTrue(call.find("ctx->vi[")==std::string::npos,"VCALLMSR must not index the integer registers");
++            t.Equals(translate(0x4844D800u),std::string("SET_GPR_U32(ctx, 4, ctx->vu0_cmsar0);"),
++                     "CFC2 selector 27 reads CMSAR0");
++            t.Equals(translate(0x48443800u),std::string("SET_GPR_U32(ctx, 4, ctx->vi[7]);"),
++                     "CFC2 selector 7 reads VI7");
++            // DNAS overlay data decoded as VIADD: the unused fifth field bit must be dropped.
++            t.Equals(translate(0x4B71D270u),std::string("ctx->vi[9] = ctx->vi[10] + ctx->vi[1];"),
++                     "integer register fields select one of 16 registers");
++        });
++
+         tc.Run("FCR access uses CFC1/CTC1", [](TestCase &t) {
+             CodeGenerator gen({}, {});
+ 
