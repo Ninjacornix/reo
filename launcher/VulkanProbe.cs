@@ -6,7 +6,10 @@ namespace Outbreak.Launcher;
 // runtime even when the graphics card has no Vulkan driver, so its presence does
 // not mean the GPU renderer can start. Ask the loader for a real device instead.
 public static class VulkanProbe {
-    public sealed record Result(bool Usable, string Reason);
+    public sealed record Result(bool Usable, string Reason, bool LoaderPresent = true) {
+        public bool UseSoftware(bool requested) => !Usable && requested;
+        public bool CanLaunch(bool softwareRequested) => LoaderPresent || softwareRequested;
+    }
     static Result? cached;
 
     // Windows only; other systems keep the loader-file check.
@@ -17,7 +20,7 @@ public static class VulkanProbe {
     static Result Probe() {
         if (!OperatingSystem.IsWindows()) return new(true, "not probed on this system");
         if (!NativeLibrary.TryLoad("vulkan-1.dll", out nint library))
-            return new(false, "no Vulkan loader (vulkan-1.dll)");
+            return new(false, "no Vulkan loader (vulkan-1.dll)", LoaderPresent: false);
         try {
             var create = Marshal.GetDelegateForFunctionPointer<CreateInstance>(
                 NativeLibrary.GetExport(library, "vkCreateInstance"));
