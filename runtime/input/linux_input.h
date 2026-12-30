@@ -10,3 +10,6 @@ DualShock2State read(int port, bool keyboard = true);
 
 // Called by PS2Recomp's Linux ps2PresentationWindow on the window thread, once per frame.
 void reoLinuxInputCapture(void* glfwWindow);
+// Ask the window manager to toggle fullscreen (linux_window.cpp). Weak, so the input checks link
+// without X11.
+void reoLinuxToggleFullscreen(void* glfwWindow) __attribute__((weak));

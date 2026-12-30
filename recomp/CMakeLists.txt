@@ -440,8 +440,10 @@ set(REO_RUNTIME_SOURCES
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # GLFW comes from raylib's bundled copy, the one PS2Recomp links.
-    list(APPEND REO_RUNTIME_SOURCES "${REO_RUNTIME_DIR}/input/linux_input.cpp")
-    set_property(SOURCE "${REO_RUNTIME_DIR}/input/linux_input.cpp" APPEND PROPERTY
+    set(REO_LINUX_INPUT_SOURCES "${REO_RUNTIME_DIR}/input/linux_input.cpp"
+        "${REO_RUNTIME_DIR}/input/linux_window.cpp")
+    list(APPEND REO_RUNTIME_SOURCES ${REO_LINUX_INPUT_SOURCES})
+    set_property(SOURCE ${REO_LINUX_INPUT_SOURCES} APPEND PROPERTY
         INCLUDE_DIRECTORIES "${PS2RECOMP_BUILD}/_deps/raylib-src/src/external/glfw/include")
 endif()
 

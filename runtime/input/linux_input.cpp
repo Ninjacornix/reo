@@ -78,10 +78,12 @@ DualShock2State gamepad(const GLFWgamepadstate& state) {
     return pad;
 }
 
-DualShock2State keyboardPad(GLFWwindow* window) {
+DualShock2State keyboardPad(GLFWwindow* window, bool enterReserved) {
     DualShock2State pad;
     pad.reset();
-    auto down = [window](int key) { return glfwGetKey(window, key) == GLFW_PRESS; };
+    auto down = [window, enterReserved](int key) {
+        return !(enterReserved && key == GLFW_KEY_ENTER) && glfwGetKey(window, key) == GLFW_PRESS;
+    };
     for (unsigned bit = 0; bit < 16; ++bit)
         if (down(keys[bit]))
             pad.buttons &= ~(1u << bit);
@@ -89,6 +91,20 @@ DualShock2State keyboardPad(GLFWwindow* window) {
     pad.right_y = down(GLFW_KEY_UP) ? 0 : down(GLFW_KEY_DOWN) ? 255 : 128;
     digitalPressure(pad, 12);
     return pad;
+}
+
+// Ctrl+Enter toggles fullscreen. Enter stays out of the game until it is released, even when Control
+// is released first, as on Windows.
+bool fullscreenChord(GLFWwindow* window) {
+    static bool enterWasDown = false, reserved = false;
+    const bool enter = glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS;
+    const bool control = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+                         glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+    reserved = enter && (reserved || control);
+    if (enter && !enterWasDown && control && reoLinuxToggleFullscreen)
+        reoLinuxToggleFullscreen(window);
+    enterWasDown = enter;
+    return reserved;
 }
 } // namespace
 
@@ -130,7 +146,7 @@ void capture(void* glfwWindow) {
     DualShock2State keyPad;
     keyPad.reset();
     if (active)
-        keyPad = keyboardPad(window);
+        keyPad = keyboardPad(window, fullscreenChord(window));
     std::lock_guard lock(mutex);
     controllers = pads;
     keyboard = keyPad;
