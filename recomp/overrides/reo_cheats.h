@@ -44,7 +44,9 @@ inline ShownCountdowns shownCountdowns;
 // The game draws a countdown in two ways: a script operation names the timer, or a room record does.
 inline void showScriptCountdown(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
     if (ctx->pc == scriptCountdown)
-        shownCountdowns.show(word(ram, (GPR_U32(ctx, 4) & 0x1ffffffu) + 8));
+        if (const auto payload = GPR_U32(ctx, 4) & 0x1ffffffu;
+            payload && payload <= PS2_RAM_SIZE - 12)
+            shownCountdowns.show(word(ram, payload + 8));
 #if defined(REO_GAME_FILE2)
     o2_006C4240_0x6c4240(ram, ctx, runtime);
 #else

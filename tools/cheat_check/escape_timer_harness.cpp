@@ -160,6 +160,13 @@ int main(int argc,char** argv) {
             shownCountdowns={};seed();builtinFlags=selected;const auto before=ctx;call();preserved(before);
             for(unsigned i=0;i<8;++i)check(timer(i)==(initial[i]>0?initial[i]-1:initial[i]),"Timers that are not on screen keep running with the cheat");
             check(expiryCalls.size()==1&&expiryCalls[0].id==0x122,"An event timer still sets its flag with the cheat");
+            for (uint32_t address : {0u, uint32_t(PS2_RAM_SIZE - 4)}) {
+                const auto drawn = drawCalls;
+                ctx.pc = scriptCountdown;
+                SET_GPR_U32(&ctx, 4, address);
+                runtime.lookupFunction(ctx.pc)(ram.data(), &ctx, &runtime);
+                check(drawCalls == drawn + 1, "Invalid countdown payload still delegates once");
+            }
             seed();showScript(2);showScript(6);
             for(unsigned n=0;n<100;++n)call();
             check(timer(2)==1&&timer(6)==60,"Countdowns on screen are held, even one tick before they expire");
