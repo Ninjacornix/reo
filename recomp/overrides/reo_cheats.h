@@ -11,8 +11,12 @@
 
 #if defined(REO_GAME_FILE2)
 extern void o2_006BD820_0x6bd820(uint8_t*, R5900Context*, PS2Runtime*);
+extern void o2_006C4240_0x6c4240(uint8_t*, R5900Context*, PS2Runtime*);
+extern void o2_005D9700_0x5d9700(uint8_t*, R5900Context*, PS2Runtime*);
 #else
 extern void o2_0068C7B0_0x68c7b0(uint8_t*, R5900Context*, PS2Runtime*);
+extern void o2_00692C10_0x692c10(uint8_t*, R5900Context*, PS2Runtime*);
+extern void o2_005BA530_0x5ba530(uint8_t*, R5900Context*, PS2Runtime*);
 #endif
 
 namespace reo::cheats {
@@ -20,23 +24,72 @@ namespace reo::cheats {
 inline constexpr Game selectedGame = Game::File2;
 inline constexpr uint32_t frameService = 0x1edcb0u;
 inline constexpr uint32_t escapeTimerService = 0x6bd820u, gameplayOverlayBase = 0x58d000u;
+inline constexpr uint32_t scriptCountdown = 0x6c4240u, roomCountdown = 0x5d9700u;
+inline constexpr uint32_t countdownValues = 0x4db338u, countdownActions = 0x4db348u;
+inline constexpr uint32_t roomCountdownGate = 0x3d2ebcu, roomCountdownRecord = 0x3d2ec0u,
+                          eventFlags = 0x4d9f60u;
 #else
 inline constexpr Game selectedGame = Game::File1;
 inline constexpr uint32_t frameService = 0x19f6c0u;
 inline constexpr uint32_t escapeTimerService = 0x68c7b0u, gameplayOverlayBase = 0x570000u;
+inline constexpr uint32_t scriptCountdown = 0x692c10u, roomCountdown = 0x5ba530u;
+inline constexpr uint32_t countdownValues = 0x4bad88u, countdownActions = 0x4bad98u;
+inline constexpr uint32_t roomCountdownGate = 0x3b64bcu, roomCountdownRecord = 0x3b64c0u,
+                          eventFlags = 0x4b9a80u;
 #endif
 inline std::vector<Write> active;
 inline unsigned builtinFlags = 0;
 inline void (*originalService)(uint8_t*, R5900Context*, PS2Runtime*) = nullptr;
-inline void escapeTimers(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
-    // The original updater only decrements eight signed 30 Hz countdowns
-    // and sets their expiry flags. Freezing it leaves positive timers unchanged,
-    // just like the original escape-time cheat's zero-decrement instruction.
-    // Inactive (-1) and expired (0) timers stay untouched; script waits and
-    // total play time are updated by separate functions which still run.
-    if (ctx->pc == escapeTimerService && (builtinFlags & InfiniteEscapeTime)) {
-        ctx->pc = GPR_U32(ctx, 31);
+inline ShownCountdowns shownCountdowns;
+// The game draws a countdown in two ways: a script operation names the timer, or a room record does.
+inline void showScriptCountdown(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
+    if (ctx->pc == scriptCountdown)
+        shownCountdowns.show(word(ram, (GPR_U32(ctx, 4) & 0x1ffffffu) + 8));
+#if defined(REO_GAME_FILE2)
+    o2_006C4240_0x6c4240(ram, ctx, runtime);
+#else
+    o2_00692C10_0x692c10(ram, ctx, runtime);
+#endif
+}
+inline bool eventFlag(const uint8_t* ram, uint32_t id) {
+    const uint32_t address = eventFlags + (id >> 5) * 4;
+    return address < 0x1fffffdu && ((word(ram, address) >> (id & 31)) & 1u);
+}
+inline void markRoomCountdown(const uint8_t* ram) {
+#if defined(REO_GAME_FILE2)
+    // These scenarios draw a status glyph or their own counters instead.
+    const uint16_t scenario = half(ram, 0x30095au);
+    if (scenario == 0x1a || scenario == 0x1b || scenario == 0x1d || scenario == 0x1e)
         return;
+#endif
+    const uint32_t record = word(ram, roomCountdownRecord) & 0x1ffffffu;
+    if (!record || record > 0x1ffff00u || !word(ram, roomCountdownGate) ||
+        eventFlag(ram, word(ram, record + 0x70)))
+        return;
+    shownCountdowns.show(
+        word(ram, record + (eventFlag(ram, word(ram, record + 0x6c)) ? 0x64 : 0x60)));
+}
+inline void showRoomCountdown(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
+    if (ctx->pc == roomCountdown)
+        markRoomCountdown(ram);
+#if defined(REO_GAME_FILE2)
+    o2_005D9700_0x5d9700(ram, ctx, runtime);
+#else
+    o2_005BA530_0x5ba530(ram, ctx, runtime);
+#endif
+}
+inline void escapeTimers(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
+    // The original updater decrements eight signed 30 Hz countdowns and sets
+    // their expiry flags. Hold only those shown on screen: events also wait on
+    // these timers, and freezing them all left the player stuck. Script waits
+    // and total play time are updated by separate functions.
+    if (ctx->pc == escapeTimerService && (builtinFlags & InfiniteEscapeTime)) {
+        static const bool diagnostic = std::getenv("REO_CHEAT_DIAG") != nullptr;
+        const unsigned started = shownCountdowns.hold(ram, countdownValues, countdownActions);
+        for (uint32_t i = 0; diagnostic && i < ShownCountdowns::count; ++i)
+            if (started & (1u << i))
+                std::fprintf(stderr, "[CHEATS] countdown %u held at %u\n", i,
+                             unsigned(half(ram, countdownValues + i * 2)) - 1u);
     }
 #if defined(REO_GAME_FILE2)
     o2_006BD820_0x6bd820(ram, ctx, runtime);
@@ -104,6 +157,10 @@ inline void install(PS2Runtime& runtime) {
         // when a menu or results overlay occupies the same guest address.
         runtime.registerOverlayFunction(gameplayOverlayBase, 0x336f574du, 4u, 3u,
                                         escapeTimerService, escapeTimers);
+        runtime.registerOverlayFunction(gameplayOverlayBase, 0x336f574du, 4u, 3u, scriptCountdown,
+                                        showScriptCountdown);
+        runtime.registerOverlayFunction(gameplayOverlayBase, 0x336f574du, 4u, 3u, roomCountdown,
+                                        showRoomCountdown);
         std::fprintf(stderr, "[CHEATS-ESCAPE-1] active countdown frozen\n");
     }
     if constexpr (selectedGame == Game::File2) {
