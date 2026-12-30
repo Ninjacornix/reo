@@ -483,6 +483,76 @@ void rumbleDisabled() {
     CHECK(opened.empty());
 }
 
+// Replaces the live settings file as the launcher does, and waits for the next reload.
+void publish(const std::string& controls) {
+    const std::string path = std::getenv("REO_MACOS_LIVE_SETTINGS");
+    std::ofstream(path + ".new") << "100,100,100,100,100\n1\n" << controls;
+    std::filesystem::rename(path + ".new", path);
+    std::this_thread::sleep_for(std::chrono::milliseconds(260));
+}
+
+void liveControls() {
+    // No file yet: the launch values stay.
+    auto& state = connect(GLFW_JOYSTICK_1).state;
+    keys = {GLFW_KEY_SPACE};
+    CHECK(only(sample(), {0, PS2_CROSS, 6}));
+
+    // Rebinding a held key releases the old button.
+    publish("REO_LINUX_KEYS=259,90,88,257,87,68,83,65,51,52,49,50,82,32,74,81\n"
+            "REO_LINUX_CAMERA_KEYS=73,75,74,76\n");
+    CHECK(only(sample(), {0, PS2_CIRCLE, 5}));
+    keys = {GLFW_KEY_I};
+    CHECK(sample().right_y == 0);
+    keys.clear();
+
+    state.buttons[GLFW_GAMEPAD_BUTTON_A] = GLFW_PRESS;
+    CHECK(only(sample(), {0, PS2_CROSS, 6}));
+    publish("REO_LINUX_PAD_MAPPING=0,1,2,3,4,5,6,7,8,9,10,11,12,14,13,15\n");
+    CHECK(only(sample(), {0, PS2_CIRCLE, 5}));
+    // The device change releases the held gamepad button; auto brings it back.
+    publish("REO_LINUX_INPUT_DEVICE=keyboard\n");
+    CHECK(neutral(sample()));
+    publish("REO_LINUX_INPUT_DEVICE=auto\n");
+    CHECK(only(sample(), {0, PS2_CIRCLE, 5}));
+    // A selected gamepad disables the keyboard.
+    state.buttons[GLFW_GAMEPAD_BUTTON_A] = GLFW_RELEASE;
+    keys = {GLFW_KEY_W};
+    CHECK(sample().buttons == uint16_t(~PS2_UP));
+    publish("REO_LINUX_INPUT_DEVICE=0\n");
+    CHECK(neutral(sample()));
+
+    state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] = .2f;
+    CHECK(sample().left_y != 128);
+    publish("REO_LINUX_DEADZONE=30\n");
+    CHECK(neutral(sample()));
+    state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] = 1;
+    publish("REO_LINUX_SWAP_STICKS=1\nREO_LINUX_INVERT_RIGHT_Y=1\n");
+    CHECK(sample().left_y == 128 && sample().right_y == 0);
+    // Malformed and missing values keep the current ones.
+    publish("REO_LINUX_PAD_MAPPING=0,1\nREO_LINUX_KEYS=\n");
+    CHECK(sample().right_y == 0);
+}
+
+void liveRumble() {
+    addDualShock3("event4");
+    connect(GLFW_JOYSTICK_1);
+    linux_input::rumble(0xffff);
+    sample();
+    CHECK(events.size() == 1 && events[0].value == 1);
+    const int fd = nodes.begin()->first;
+    // Closing the node stops the effect.
+    publish("REO_LINUX_RUMBLE=0\n");
+    sample();
+    CHECK(fcntl(fd, F_GETFD) < 0);
+    nodes.clear(); // The live settings file may reuse the descriptor.
+    publish("REO_LINUX_RUMBLE=1\n");
+    sample();
+    CHECK(opened.size() == 2 && events.back().value == 1);
+    publish("REO_LINUX_INPUT_DEVICE=keyboard\n");
+    sample();
+    CHECK(fcntl(nodes.begin()->first, F_GETFD) < 0);
+}
+
 struct Case {
     const char* name;
     std::function<void()> run;
@@ -523,6 +593,8 @@ const std::vector<Case> cases = {
     {"rumble unsupported", rumbleUnsupported, {}},
     {"rumble write error", rumbleWriteError, {}},
     {"rumble disabled", rumbleDisabled, {{"REO_LINUX_RUMBLE", "0"}}},
+    {"live controls", liveControls, {}},
+    {"live rumble", liveRumble, {}},
 };
 
 int runCase(const Case& test) {
@@ -530,6 +602,7 @@ int runCase(const Case& test) {
     if (!mkdtemp(directory))
         return 1;
     root = directory;
+    setenv("REO_MACOS_LIVE_SETTINGS", (root + "/live-settings.txt").c_str(), 1);
     for (const auto& [name, value] : test.environment)
         setenv(name.c_str(), value.c_str(), 1);
     int result = 0;
@@ -550,7 +623,7 @@ int main() {
                              "REO_LINUX_DEADZONE", "REO_LINUX_INPUT_DEVICE", "REO_LINUX_RUMBLE"})
         unsetenv(name);
     unsigned failed = 0;
-    // linux_input.cpp reads its configuration once, so every case has its own process.
+    // linux_input.cpp keeps its configuration and rumble state, so every case has its own process.
     for (const auto& test : cases) {
         const pid_t child = fork();
         if (child == 0)
