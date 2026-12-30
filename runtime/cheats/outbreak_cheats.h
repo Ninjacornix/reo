@@ -3,7 +3,7 @@
 
 namespace reo::cheats {
 enum Builtin : unsigned { FullHealth = 1, NoInfection = 2, InfiniteAmmo = 4, UnlockEverything = 8,
-                          MaxResultsPoints = 16, InfiniteEscapeTime = 32, UnlockFile3Characters = 64 };
+                          MaxResultsPoints = 16, InfiniteEscapeTime = 32, UnlockFile3Characters = 64, InventoryReserve = 128 };
 inline constexpr uint32_t maximumResultsPoints = 999999999u;
 struct Program {
     std::vector<Write> writes;
@@ -35,6 +35,8 @@ inline Program parseProgram(std::istream& input) {
                 result.builtins |= UnlockEverything;
             else if (name == "points")
                 result.builtins |= MaxResultsPoints;
+            else if (name == "reserve")
+                result.builtins |= InventoryReserve;
             else if (name == "escape")
                 result.builtins |= InfiniteEscapeTime;
             else if (name == "file3")
@@ -58,6 +60,82 @@ inline uint32_t word(const uint8_t* r, uint32_t a) {
     std::memcpy(&v, r + a, 4);
     return v;
 }
+enum class Game { File1, File2 };
+// Both games compact the four carried handles and the personal storage bank
+// separately (File 1 5F2330, File 2 610930). Keep both prefixes dense, never
+// move personal slot 0, and leave the toolbox, backpack and herb case alone.
+struct InventoryControls {
+    bool latched = false;
+
+    bool update(uint8_t* ram, Game game, uint16_t buttons) {
+        const unsigned direction = (buttons >> 4) & 15;
+        if ((buttons & 0x300) != 0x300 || !direction) {
+            latched = false;
+            return false;
+        }
+        if (latched) return false;
+        latched = true;
+        if ((direction & (direction - 1)) || (buttons & ~0x3f0)) return false;
+        const bool second = game == Game::File2;
+        const auto* state = ram + (second ? 0x4db390 : 0x4badd0);
+        // The current actor can temporarily be an AI partner. Only the
+        // offline lead in slot zero may respond to the local controller.
+        if (state[0] != 2 || state[0x1d] != 0 || state[0x1e] || state[0x28]) return false;
+        auto* actor = ram + (second ? 0x4c5e10 : 0x4a5c30);
+        const unsigned character = actor[second ? 0xbb0 : 0xb98];
+        if (!actor[0] || actor[8] == 4 || actor[second ? 0xbe8 : 0xbd0] ||
+            int16_t(half(actor, second ? 0x540 : 0x544)) <= 0 || character == 4 || character >= 6)
+            return false;
+        auto* carried = actor + (second ? 0xc94 : 0xc84);
+        auto* reserve = carried + 5;
+        const auto equipped = carried[-8], secondary = carried[-7];
+        bool seen[256]{};
+        unsigned types[256]{};
+        for (unsigned i = 0; i < 36; ++i) {
+            const unsigned h = carried[i];
+            if (!h) continue;
+            if (i >= 8 || seen[h] || (i != 0 && i != 4 && i != 5 && !carried[i - 1])) return false;
+            const auto* item = ram + (second ? 0x3e1c20 : 0x3c5630) + h * 60;
+            if (item[0] != 1 || item[2] != h) return false;
+            seen[h] = true;
+            types[h] = half(item, 6);
+        }
+        auto ammo = [&](unsigned h) { return types[h] >= 200 && types[h] < 300; };
+        unsigned held = 0, packed = 0, ordinary = 0;
+        while (held < 4 && carried[held]) ++held;
+        while (packed < 3 && reserve[packed]) {
+            if (types[reserve[packed]] >= 400) return false;
+            if (!ammo(reserve[packed])) ++ordinary;
+            ++packed;
+        }
+        const bool store = direction == 4 || direction == 8; // Down or Left
+        const bool ammoOnly = direction == 8 || direction == 2;
+        if (store ? packed == 3 : held == 4) return false;
+        auto* source = store ? carried : reserve;
+        auto* destination = store ? reserve : carried;
+        const unsigned count = store ? held : packed;
+        for (unsigned i = count; i > 0; --i) {
+            const unsigned h = source[i - 1];
+            if (h == equipped || h == secondary || types[h] >= 400) continue;
+            if (store) {
+                // Use the same progression exclusions as the global item mod.
+                const auto* item = ram + (second ? 0x3e1c20 : 0x3c5630) + h * 60;
+                const unsigned index = item[0x2b];
+                const unsigned limit = second ? half(ram, 0x7ada20) : 129;
+                if (index >= limit || limit > 256 || types[h] == 312) continue;
+                const auto info = (second ? 0x7aca00 : 0x74bb50) + index * 24;
+                if (half(ram, info + 18) != types[h] || (word(ram, info) & 0x08000000u)) continue;
+            }
+            if (!ammo(h) && (ammoOnly || (store && ordinary >= 2))) continue;
+            destination[store ? packed : held] = h;
+            for (unsigned j = i; j < count; ++j) source[j - 1] = source[j];
+            source[count - 1] = 0;
+            return true;
+        }
+        return false;
+    }
+};
+
 inline void setHalf(uint8_t* r, uint32_t a, uint16_t v) {
     std::memcpy(r + a, &v, 2);
 }
@@ -71,7 +149,7 @@ struct BuiltinResult {
     unsigned player = 0, health = 0, maximum = 0, ammunitionSlots = 0;
     uint32_t virus = 0;
 };
-enum class Game { File1, File2 };
+
 inline void unlockFile2(uint8_t* r) {
     // SLUS-20984 v1.05: original 13C190/13C110 full-unlock routines,
     // with tables at 217878/217880/217890/2178B0. Keep other records,

@@ -1,5 +1,6 @@
 #pragma once
 #include "ps2_runtime.h"
+#include "reo_pad_tap.h"
 #ifndef GPR_U32
 #include "ps2_runtime_macros.h"
 #endif
@@ -48,6 +49,11 @@ inline void service(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
     // Original per-frame service, on the guest owner. Never write from a host timer.
     if (ctx->pc == frameService) {
         apply(active, ram, false);
+        if (builtinFlags & InventoryReserve) {
+            static InventoryControls controls;
+            if (controls.update(ram, selectedGame, reo_pad_tap::latest().pressed))
+                std::fprintf(stderr, "[MOD-INVENTORY-1] transferred item\n");
+        }
         const auto result = applyBuiltins(builtinFlags, ram, selectedGame);
         static bool unlocksReported = false;
         if (result.unlocks && !unlocksReported) {
@@ -90,6 +96,11 @@ inline void install(PS2Runtime& runtime) {
     auto program = parseProgram(input);
     active = std::move(program.writes);
     builtinFlags = program.builtins;
+    if (builtinFlags & InventoryReserve) {
+        if (std::getenv("REO_COOP_HOST") || std::getenv("REO_NETCODE"))
+            throw std::runtime_error("Inventory Reserve requires offline play");
+        reo_pad_tap::inventory_reserve.store(true);
+    }
     if (active.empty() && !builtinFlags)
         return;
     originalService = runtime.lookupFunction(frameService);

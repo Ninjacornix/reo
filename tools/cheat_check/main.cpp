@@ -20,6 +20,71 @@ int main() {
             throw std::runtime_error("Check failed");
         ++checks;
     };
+    std::istringstream reserve("REO-CHEATS-2\nbuiltin reserve\n");
+    check(parseProgram(reserve).builtins == InventoryReserve);
+    for (bool second : {false, true}) {
+        std::vector<uint8_t> memory(0x2000000);
+        auto* state = memory.data() + (second ? 0x4db390 : 0x4badd0);
+        auto* actor = memory.data() + (second ? 0x4c5e10 : 0x4a5c30);
+        auto* slots = actor + (second ? 0xc94 : 0xc84);
+        auto& character = actor[second ? 0xbb0 : 0xb98];
+        auto* items = memory.data() + (second ? 0x3e1c20 : 0x3c5630);
+        auto* metadata = memory.data() + (second ? 0x7aca00 : 0x74bb50);
+        if (second) setHalf(memory.data(), 0x7ada20, 6);
+        InventoryControls controls;
+        const auto game = second ? Game::File2 : Game::File1;
+        auto press = [&](uint16_t direction) {
+            controls.update(memory.data(), game, 0);
+            return controls.update(memory.data(), game, 0x300 | direction);
+        };
+        state[0] = 2;
+        actor[0] = 1;
+        actor[second ? 0x540 : 0x544] = 100;
+        for (unsigned h = 1; h <= 5; ++h) {
+            slots[h - 1] = h;
+            items[h * 60] = 1;
+            items[h * 60 + 0x2b] = h;
+            setHalf(metadata, h * 24 + 18, h == 5 ? 400 : h == 2 ? 200 : 10);
+            items[h * 60 + 2] = h;
+            setHalf(items, h * 60 + 6, h == 5 ? 400 : h == 2 ? 200 : 10);
+        }
+        const auto original = memory;
+        for (unsigned excluded : {4, 6, 7}) {
+            character = excluded;
+            check(!press(0x40));
+        }
+        character = 0;
+        for (auto offset : {0x1d, 0x1e, 0x28}) {
+            state[offset] = 1;
+            check(!press(0x40));
+            state[offset] = 0;
+        }
+        check(!press(0x50) && !press(0x10));
+        slots[3] = 1;
+        check(!press(0x40));
+        slots[3] = 4;
+        items[4 * 60] = 0;
+        check(!press(0x40));
+        items[4 * 60] = 1;
+        check(memory == original);
+        check(press(0x40) && slots[5] == 4 && !slots[3]);
+        check(!controls.update(memory.data(), game, 0x340));
+        check(press(0x40) && slots[6] == 3);
+        check(press(0x80) && slots[7] == 2);
+        check(!press(0x40) && !press(0x80));
+        check(press(0x20) && slots[1] == 2);
+        check(press(0x40) && slots[7] == 2);
+        check(press(0x20) && press(0x10) && press(0x10));
+        check(memory == original);
+        setWord(metadata, 2 * 24, 0x08000000);
+        check(!press(0x80));
+        setWord(metadata, 2 * 24, 0);
+        check(memory == original);
+        slots[-8] = 4;
+        slots[-7] = 3;
+        check(press(0x40) && slots[5] == 2 && slots[1] == 3 && slots[2] == 4);
+        check(press(0x20) && slots[3] == 2 && slots[4] == 5);
+    }
     std::istringstream input("REO-CHEATS-1\n0 0056FFF0 4 12345678\n1 0056FFF4 2 ABCD\n2 0056FFF8 1 "
                              "42\n3 0056FFFA 2 CDEF\n");
     auto writes = parse(input);

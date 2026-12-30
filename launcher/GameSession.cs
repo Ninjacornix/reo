@@ -532,6 +532,11 @@ public sealed class GameSession {
             throw new IOException("Unlock File #3 characters needs the updated game build. Rebuild or update the game.");
         if (lines.Contains("builtin points") && !HasMarker(image, PointsCheatCapability))
             throw new IOException("Max results points needs the updated game build. Rebuild or update the game.");
+        if (lines.Contains("builtin reserve")) {
+            if (online) throw new IOException("Inventory Reserve requires Play alone.");
+            if (!HasMarker(image, "[MOD-INVENTORY-1]"))
+                throw new IOException("Inventory Reserve needs the updated game build. Rebuild or update the game.");
+        }
         if (lines.Contains("builtin escape") && !HasMarker(image, EscapeCheatCapability))
             throw new IOException("Infinite escape time needs the updated game build. Rebuild or update the game.");
     }

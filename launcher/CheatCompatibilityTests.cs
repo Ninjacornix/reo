@@ -37,9 +37,23 @@ internal static class CheatCompatibilityTests {
             }
             File.WriteAllText(image, "old-game\n[CHEATS-FILE2-1] health infection ammo data", Encoding.ASCII);
             foreach (string game in new[] { "file1", "file2" }) {
+                check(Rejected(game, "reserve", "Inventory Reserve"), game + " rejects reserve on older builds");
                 check(Rejected(game, "points", "Max results points") && Rejected(game, "escape", "Infinite escape time"),
                       game + " older binaries cannot silently ignore either new built-in");
                 GameSession.VerifyCheatCompatibility(image, game, new[] { "builtin health", "builtin ammo" });
+            }
+            File.AppendAllText(image, "\n[MOD-INVENTORY-1]", Encoding.ASCII);
+            foreach (string game in new[] { "file1", "file2" }) {
+                var sha = game == "file1" ? DiscImport.FirstElfSha256 : DiscImport.SecondElfSha256;
+                var mod = Mods.Parse($$"""{"format":1,"id":"reserve","name":"Reserve","version":"1","elfSha256":"{{sha}}","effects":["reserve"]}""");
+                var settings = new Settings { SelectedGame = game, CoopMode = "offline" };
+                var lines = File.ReadAllLines(Cheats.Export(settings, folder, new() { mod }));
+                check(lines.SequenceEqual(new[] { "REO-CHEATS-2", "builtin reserve" }), game + " exports reserve alone");
+                GameSession.VerifyCheatCompatibility(image, game, lines);
+                bool blocked = false;
+                try { GameSession.VerifyCheatCompatibility(image, game, lines, online: true); }
+                catch (IOException) { blocked = true; }
+                check(blocked, game + " rejects online inventory transfers");
             }
             File.AppendAllText(image, "\n[CHEATS-POINTS-1] maximum results points", Encoding.ASCII);
             foreach (string game in new[] { "file1", "file2" }) {
