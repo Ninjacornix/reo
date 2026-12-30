@@ -1,5 +1,35 @@
 # Dependency patches
 
+Patch `0141` makes the Linux game window follow the launcher's display settings,
+as `0112` and `0117` do on macOS. The window opens at `REO_WINDOW_WIDTH` x
+`REO_WINDOW_HEIGHT`, and `REO_FULLSCREEN=1` asks the window manager for fullscreen
+in the monitor's current video mode, so the desktop resolution does not change.
+Windows and macOS are unchanged. The complete 140-patch series reapplies at the
+recorded pin. A rebuilt runtime is required.
+
+Patch `0140` presents the Linux resident GPU path into an X11 child window, as
+`0106` does on Windows. raylib's OpenGL surface already owns the GLFW window, and
+on native X11 the NVIDIA driver then refuses a Vulkan swapchain on it
+(`VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`). The child follows the window size and
+selects no events, so mouse and keyboard input stay with the GLFW window. Windows
+and macOS are unchanged. The complete 139-patch series reapplies at the recorded
+pin. A rebuilt runtime is required.
+
+Patch `0139` lets REO read Linux input on the window thread. The Linux
+`ps2PresentationWindow` runs every frame on the thread that owns the GLFW
+window, so it calls REO's `reoLinuxInputCapture` there before converting the
+handle; the pad worker reads only the copied snapshot. The hook is weak, so
+other runtime consumers still link. Windows and macOS are unchanged. The
+complete 138-patch series reapplies at the recorded pin. A rebuilt runtime is
+required.
+
+Patch `0138` gives the Linux resident GPU presenter the X11 window. On Linux,
+raylib's `GetWindowHandle()` returns the `GLFWwindow` pointer rather than a
+native handle, so `ps2PresentationWindow` converts it with `glfwGetX11Window`
+before it is published as the presentation target. Windows and macOS are
+unchanged. The complete 137-patch series reapplies at the recorded pin. A
+rebuilt runtime is required.
+
 Patch `0134` makes VU0 macro-mode float results saturate like the PS2 (issue #127).
 VMUL/VADD/VSUB/VMADD (and their ACC, broadcast, Q and I forms through the shared
 `PS2_V*` macros), OPMUL, vector VDIV, and the Q results of VSQRT/VRSQRT/VDIV turn

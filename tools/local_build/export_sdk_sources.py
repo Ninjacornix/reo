@@ -9,14 +9,15 @@ import subprocess
 import zipfile
 
 
-def export(root, kit, dependency):
+def export(root, kit, dependency, parents=None):
     root, kit = Path(root).resolve(), Path(kit).resolve()
-    deps = root / "third_party/PS2Recomp/out/build/_deps"
-    parents = [("raylib", deps / "raylib-src"), ("fmt", deps / "fmt-src"),
-               ("libdwarf", deps / "libdwarf-src"), ("ELFIO", root / "deps/elfio"),
-               ("rabbitizer", deps / "rabbitizer-src"), ("toml11", deps / "toml11-src"),
-               ("parallel-gs", root / "build-ninja/parallel-gs-source"),
-               ("PS2Recomp", Path(dependency).resolve())]
+    if parents is None:
+        deps = root / "third_party/PS2Recomp/out/build/_deps"
+        parents = [("raylib", deps / "raylib-src"), ("fmt", deps / "fmt-src"),
+                   ("libdwarf", deps / "libdwarf-src"), ("ELFIO", root / "deps/elfio"),
+                   ("rabbitizer", deps / "rabbitizer-src"), ("toml11", deps / "toml11-src"),
+                   ("parallel-gs", root / "build-ninja/parallel-gs-source"),
+                   ("PS2Recomp", Path(dependency).resolve())]
     archive = kit / "notices/independent-sdk-sources.zip"
     archive.parent.mkdir(parents=True, exist_ok=True)
     if archive.exists():

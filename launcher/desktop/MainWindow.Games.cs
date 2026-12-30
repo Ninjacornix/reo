@@ -170,9 +170,12 @@ public partial class MainWindow {
         if (PageMods.Visibility == Visibility.Visible && modsGame != settings.Game.Id)
             RefreshMods();
     }
-    // Packaged Windows releases build the game locally from their kit. macOS and Linux packages
+    // Packaged Windows and Linux releases build the game locally from their kit. macOS packages
     // ship the native game, exactly like a developer build.
-    bool LocalBuildKit => AppLayout.Packaged(root) && OperatingSystem.IsWindows();
+    bool LocalBuildKit => LocalGameBuild.BuildsLocally(root);
+    // The Linux kit carries its compiler; Windows downloads one during setup.
+    static string BuildToolsNote => OperatingSystem.IsLinux() ? "It can take a while."
+        : "It downloads build tools (about 173 MB) and can take a while.";
     async void StopGame(object? sender, RoutedEventArgs e) {
         if (!game.Running)
             return;

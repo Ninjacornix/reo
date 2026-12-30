@@ -13,6 +13,9 @@ import time
 
 from compile_game import digest
 from build_scheduler import cost_estimate, header_fingerprint, scheduled_results, unit_estimates
+from generate_game import GAMES
+
+EXECUTABLES = {"file1": "reo_recomp", "file2": "reo_recomp_file2"}
 
 
 def elf64(path):
@@ -20,6 +23,14 @@ def elf64(path):
         header = stream.read(20)
     return (len(header) == 20 and header[:7] == b"\x7fELF\x02\x01\x01"
             and int.from_bytes(header[18:20], "little") == 62)
+
+
+def plan_game(plan):
+    """Return the plan's game; plans without one predate File #2 support."""
+    game = plan.get("game", "file1")
+    if game not in GAMES or plan.get("elfSha256", GAMES[game]["sha256"]) != GAMES[game]["sha256"]:
+        raise ValueError("The Linux plan must identify a supported game and matching ELF")
+    return game
 
 
 def compile_plan(kit, generated, work, output, jobs):
@@ -30,6 +41,7 @@ def compile_plan(kit, generated, work, output, jobs):
     plan = json.loads(plan_file.read_text(encoding="utf-8"))
     if plan.get("format") != 1 or plan.get("architecture") != "linux-x64" or not plan.get("runtimeAbi"):
         raise ValueError("An explicit linux-x64 build plan is required")
+    executable = EXECUTABLES[plan_game(plan)]
     values = {"{kit}": str(kit), "{generated}": str(generated), "{work}": str(work),
               "{output}": str(output)}
 
@@ -157,16 +169,16 @@ def compile_plan(kit, generated, work, output, jobs):
         libraries.append(str(path))
     response = work / "linux-link.rsp"
     args = [*direct, "-Wl,--start-group", *libraries, "-Wl,--end-group",
-            *[expand(v) for v in plan.get("linkOptions", [])], "-o", str(output / "reo_recomp.pending")]
+            *[expand(v) for v in plan.get("linkOptions", [])], "-o", str(output / (executable + ".pending"))]
     response.write_text("\n".join(shlex.quote(value) for value in args), encoding="utf-8")
     print("Linking locally generated Linux game", flush=True)
     with (logs / "link.log").open("wb") as log:
         subprocess.run([str(compiler), "@" + str(response)], stdout=log, stderr=subprocess.STDOUT, check=True)
-    pending = output / "reo_recomp.pending"
+    pending = output / (executable + ".pending")
     if not elf64(pending):
         raise ValueError("The linked game is not a native x86-64 ELF executable")
     pending.chmod(0o755)
-    pending.replace(output / "reo_recomp")
+    pending.replace(output / executable)
     for entry in plan.get("copyOutputs", []):
         relative = Path(entry["destination"])
         if relative.is_absolute() or ".." in relative.parts:

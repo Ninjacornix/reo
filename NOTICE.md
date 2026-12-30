@@ -18,6 +18,12 @@ licences. Preserve the pinned toolchain's licence files and matching independent
 dependency source archive when distributing the package; do not treat those
 components as covered solely by this project's GPL grant.
 
+The Linux build kit carries Clang, Debian headers and libraries, Python and the GCC
+runtime libraries (GPL-3.0-or-later with the
+[GCC Runtime Library Exception](LICENSES/GCC-exception-3.1.txt)). Their licences and
+exact sources are pinned in `tools/local_build/linux_sdk/sources.json`; keep the kit's
+`notices` folder, including `linux-components.json`, when distributing it.
+
 Resident Evil, Outbreak and related game content belong to their respective owners. This project is unofficial and is not endorsed by Capcom or Sony. The source distribution excludes discs, BIOS, extracted assets, generated game code, save data and gameplay captures. Publisher artwork and game-derived documentation captures are not distributed. Users supply their own game data locally.
 
 Ignoring or untracking files does not remove them from old commits. Review the complete history before making an existing development repository public; publishing a clean source snapshot avoids carrying private development history into a new repository.

@@ -5,6 +5,8 @@
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <AssemblyName>Outbreak.Launcher</AssemblyName><Version>1.0.21</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Portable Linux packages must start without the system's ICU libraries. -->
+    <InvariantGlobalization Condition="'$(RuntimeIdentifier)' == 'linux-x64'">true</InvariantGlobalization>
     <ApplicationIcon>../Assets/app-icon.ico</ApplicationIcon>
     <ApplicationManifest Condition="'$(RuntimeIdentifier)' == 'win-x64' or '$(OS)' == 'Windows_NT'">../app.manifest</ApplicationManifest>
   </PropertyGroup>
