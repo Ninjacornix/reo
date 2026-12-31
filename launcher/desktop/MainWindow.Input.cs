@@ -60,6 +60,8 @@ public partial class MainWindow {
             InvertRightY.IsChecked = controller.Profile.InvertRightY;
             inputUiUpdating = false;
             BuildBindingRows();
+            // Without a saved choice, plugging or unplugging a controller changes the device.
+            PublishLiveSettings();
         }
         bool keyboard = device.Kind == "keyboard";
         RefreshControllerArtwork();
@@ -117,6 +119,7 @@ public partial class MainWindow {
             Status.Text = "Could not save input settings: " + error.Message;
         }
         SessionSummary.Text = "GPU rendering / " + controller.SelectedDevice.Name;
+        PublishLiveSettings();
     }
     void ShowInputLayout(object? sender, RoutedEventArgs e) {
         CancelCapture(sender, e);

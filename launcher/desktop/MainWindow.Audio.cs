@@ -1,7 +1,8 @@
 namespace Outbreak.Launcher.Desktop;
 
 // Port of RC1 MainWindow.Audio.cs. Windows publishes through RC1's shared-memory mixer;
-// macOS and Linux publish the same values through the session's live-settings file.
+// macOS and Linux publish the same values through the session's live-settings file, which on
+// Linux also carries the controls.
 public partial class MainWindow {
     readonly AudioMixer? audioMixer = OperatingSystem.IsWindows() ? new() : null;
     readonly SubtitleControl? subtitleControl = OperatingSystem.IsWindows() ? new() : null;
@@ -35,7 +36,7 @@ public partial class MainWindow {
     }
     void PublishLiveSettings() {
         if (OperatingSystem.IsWindows() || !game.Running || game.Logs is not { } logs) return;
-        try { PlatformRuntime.PublishLive(logs, settings); }
+        try { PlatformRuntime.PublishLive(logs, settings, controller); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
             System.Diagnostics.Debug.WriteLine(error.Message);
         }

@@ -7,6 +7,6 @@ clang++ -std=c++20 -O2 -U_FORTIFY_SOURCE tools/linux_input_check/main.cpp runtim
 /tmp/reo-linux-input-check
 ```
 
-The check links `runtime/input/linux_input.cpp` against simulated GLFW calls and redirects `/dev/input` and `/sys/class/input` to a temporary directory, so it needs no window, controller or game data. Each case runs in its own process because the `REO_LINUX_*` configuration is read once.
+The check links `runtime/input/linux_input.cpp` against simulated GLFW calls and redirects `/dev/input` and `/sys/class/input` to a temporary directory, so it needs no window, controller or game data. Each case runs in its own process because the runtime keeps its configuration and rumble state.
 
-It covers the default keys, gamepad buttons, sticks, triggers and dead zone, focus loss, the key, camera, mapping, stick and device overrides, malformed key lists, and rumble: which evdev node is chosen, motor strengths, refresh, stop, unplugging and errors. It does not establish that a physical controller works.
+It covers the default keys, gamepad buttons, sticks, triggers and dead zone, focus loss, the key, camera, mapping, stick and device overrides, malformed key lists, changes published in the live settings file while the game runs, and rumble: which evdev node is chosen, motor strengths, refresh, stop, unplugging and errors. It does not establish that a physical controller works.

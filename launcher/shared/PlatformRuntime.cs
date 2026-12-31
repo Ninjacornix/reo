@@ -42,7 +42,7 @@ internal static class PlatformRuntime {
         start.Environment["REO_MACOS_LIVE_SETTINGS"]=Path.Combine(logs,"live-settings.txt");
         // The raylib host shows its developer panel (F1) unless told not to; RC1 players never see it.
         start.Environment["REO_DEBUG_PANEL"]="0";
-        PublishLive(logs,settings);
+        PublishLive(logs,settings,controller);
         if(OperatingSystem.IsLinux()){ConfigureInput(start,"REO_LINUX_",settings,controller,LinuxKey);return;}
         if(!OperatingSystem.IsMacOS())return;
         if(!DisplayAvailable())throw new IOException("No awake display is available. Wake the display and launch the game again.");
@@ -55,23 +55,31 @@ internal static class PlatformRuntime {
     }
     // The macOS and Linux runtimes read the same controls under their own prefix.
     internal static void ConfigureInput(ProcessStartInfo start,string prefix,Settings settings,Controller controller,Func<int,int> key) {
-        start.Environment[prefix+"KEYS"]=string.Join(',',Ps2.Select(name=>key(settings.Keyboard[name])));
-        start.Environment[prefix+"CAMERA_KEYS"]=string.Join(',',InputMapping.Camera.Select(a=>key(settings.Keyboard[a.Id])));
-        var profile=controller.SelectedDevice.Kind=="playstation"?settings.PlayStation:settings.Xbox;
-        start.Environment[prefix+"DEADZONE"]=profile.DeadZone.ToString();
-        start.Environment[prefix+"SWAP_STICKS"]=profile.SwapSticks?"1":"0";
-        start.Environment[prefix+"INVERT_RIGHT_Y"]=profile.InvertRightY?"1":"0";
-        start.Environment[prefix+"RUMBLE"]=settings.RumbleEnabled?"1":"0";
-        start.Environment[prefix+"INPUT_DEVICE"]=controller.SelectedDevice.Kind=="keyboard"?"keyboard":controller.SelectedDevice.Id.StartsWith("xbox:")?controller.SelectedDevice.Id[5..]:"auto";
-        start.Environment[prefix+"PAD_MAPPING"]=string.Join(',',Ps2.Select(name=>{
+        foreach(var (name,value) in InputValues(prefix,settings,controller,key))start.Environment[name]=value;
+    }
+    static IEnumerable<(string Name,string Value)> InputValues(string prefix,Settings settings,Controller controller,Func<int,int> key) {
+        var device=controller.SelectedDevice;
+        var profile=device.Kind=="playstation"?settings.PlayStation:settings.Xbox;
+        yield return (prefix+"KEYS",string.Join(',',Ps2.Select(name=>key(settings.Keyboard[name]))));
+        yield return (prefix+"CAMERA_KEYS",string.Join(',',InputMapping.Camera.Select(a=>key(settings.Keyboard[a.Id]))));
+        yield return (prefix+"DEADZONE",profile.DeadZone.ToString());
+        yield return (prefix+"SWAP_STICKS",profile.SwapSticks?"1":"0");
+        yield return (prefix+"INVERT_RIGHT_Y",profile.InvertRightY?"1":"0");
+        yield return (prefix+"RUMBLE",settings.RumbleEnabled?"1":"0");
+        yield return (prefix+"INPUT_DEVICE",device.Kind=="keyboard"?"keyboard":device.Id.StartsWith("xbox:")?device.Id[5..]:"auto");
+        yield return (prefix+"PAD_MAPPING",string.Join(',',Ps2.Select(name=>{
             int code=profile.Buttons.GetValueOrDefault(name,InputMapping.PadDefaults()[name]);
             string? source=InputMapping.Actions.FirstOrDefault(a=>a.Code==code).Id;
             int index=Array.IndexOf(Ps2,source);return index<0?16:index;
-        }));
+        })));
     }
-    internal static void PublishLive(string logs,Settings settings) {
+    // Audio and subtitles, then on Linux the controls, which its runtime reads again during play.
+    internal static string LiveSettings(Settings settings,Controller controller,bool linux) =>
+        AudioLevels.From(settings).LaunchValue+"\n"+(settings.ShowSubtitles?"1":"0")+"\n"+
+        (linux?string.Concat(InputValues("REO_LINUX_",settings,controller,LinuxKey).Select(v=>v.Name+"="+v.Value+"\n")):"");
+    internal static void PublishLive(string logs,Settings settings,Controller controller) {
         string target=Path.Combine(logs,"live-settings.txt"),temporary=target+"."+Guid.NewGuid().ToString("N");
-        try { File.WriteAllText(temporary,AudioLevels.From(settings).LaunchValue+"\n"+(settings.ShowSubtitles?"1":"0")+"\n");File.Move(temporary,target,true); }
+        try { File.WriteAllText(temporary,LiveSettings(settings,controller,OperatingSystem.IsLinux()));File.Move(temporary,target,true); }
         finally {if(File.Exists(temporary))File.Delete(temporary);}
     }
     [DllImport("libc",SetLastError=true)]static extern int kill(int pid,int signal);
