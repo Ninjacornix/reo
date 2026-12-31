@@ -139,6 +139,7 @@ internal static class TextTables {
         string prefix = PositionTag.IsMatch(line) ? "" : PositionTag.Match(us).Value;
         return prefix + Encode(Decode(line).TrimEnd('\r', '\n')) + LineEnding.Match(us).Value;
     }
+    internal static string Convert(string line) => Encode(Decode(line));
     static string Decode(string line) {
         try {
             return StrictUtf8.GetString(Encoding.Latin1.GetBytes(line));

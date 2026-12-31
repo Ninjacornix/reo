@@ -13,6 +13,7 @@ internal static class GameLanguageTests {
         Tables(check);
         Merging(check);
         Fonts(check);
+        Strings(check);
         Selection(check);
         string home =
             Path.Combine(Path.GetTempPath(), "reo-languages-" + Guid.NewGuid().ToString("N"));
@@ -146,6 +147,85 @@ internal static class GameLanguageTests {
               "Short, truncated and blank fonts are rejected");
     }
 
+    static void Strings(Action<bool, string> check) {
+        const uint usBase = 0x250000, palBase = 0x800000;
+        byte[] us = new byte[0x100], pal = new byte[0x100];
+        var slots = new List<ElfStringReferences.Entry>();
+        // Four pointers at the start of each file, then the texts they reach.
+        void Us(int index, int at, string text, int room) {
+            BinaryPrimitives.WriteUInt32LittleEndian(us.AsSpan(4 * index), usBase + (uint)at);
+            byte[] raw = Encoding.ASCII.GetBytes(text);
+            if (slots.All(slot => slot.FileOffset != at))
+                slots.Add(new("test", at, $"0x{usBase + at:X8}", "ui-region-candidate", text, null,
+                              "cp932", raw.Length, 1, Convert.ToHexString(raw).ToLowerInvariant(),
+                              Sha(raw), 0, true, [], [], true, []) { PaddingMaxBytes = room });
+        }
+        void Pal(int index, int at, string text) {
+            BinaryPrimitives.WriteUInt32LittleEndian(pal.AsSpan(4 * index), palBase + (uint)at);
+            pal.AsSpan(at).Clear();
+            Encoding.UTF8.GetBytes(text).CopyTo(pal, at);
+        }
+        List<ExecutableStringReplacement> Match(int count) =>
+            SpanishStrings.Match(us, pal, palBase, [new(0, 0, count)], slots);
+        string Spanish(ExecutableStringReplacement value) =>
+            Encoding.Latin1.GetString(Convert.FromHexString(value.BytesHex!));
+
+        Us(0, 0x40, "Take it?", 15);
+        Us(1, 0x50, "  LOOK", 7);
+        Us(2, 0x60, "NO", 7);
+        Us(3, 0x40, "Take it?", 15);
+        Pal(0, 0x40, "\u00BFCogerlo?");
+        Pal(1, 0x60, "VER\u00AE");
+        Pal(2, 0x70, "NO");
+        Pal(3, 0x80, "\u00BFCogerlo?");
+        var strings = Match(4);
+        check(strings.Count == 2,
+              "Repeated and identical executable strings are listed once or not at all");
+        check(Spanish(strings[0]) == "\u00CECogerlo?" && strings[0].UsePadding &&
+                  strings[0].MaxBytes == 15 && strings[0].BaseSha256 == slots[0].OriginalSha256,
+              "Longer Spanish strings use the verified padding of their US slot");
+        check(Spanish(strings[1]) == " VER(R)",
+              "Centered commands are centered again within their slot");
+        ExecutableStrings.ValidateManifest(strings);
+        var built = ExecutableStrings.Build(ExecutableStrings.WithLanguage([], Language(strings)),
+                                            new(new(), slots, slots.Count));
+        check(built.Count == 2, "Spanish executable strings pass the asset pack checks");
+
+        var units = SpanishStrings.Match(us, pal, palBase, [], slots,
+                                         [new(usBase + 0x60, "km"), new(usBase + 0x90, "x")]);
+        check(units.Count == 1 && Spanish(units[0]) == "km",
+              "Units without a PAL text are added to known strings only");
+        var distance = Language(
+            [strings[0], new() { Address = $"0x{SpanishStrings.Distance:X8}", BytesHex = "6b6d" }]);
+        check(distance.WithoutKilometers().Strings.SequenceEqual([strings[0]]),
+              "Builds without the conversion keep the US distance label");
+
+        Pal(3, 0x80, "\u00BFLo coges?");
+        check(Rejects(() => Match(4), "share"), "One US string cannot get two Spanish texts");
+        Pal(0, 0x40, "\u00BFQuieres cogerlo?");
+        check(Rejects(() => Match(1), "fit"),
+              "Spanish strings longer than their slot are rejected");
+        BinaryPrimitives.WriteUInt32LittleEndian(pal, 0);
+        check(Rejects(() => Match(1), "damaged"),
+              "Spanish string pointers must stay in their file");
+
+        var pack = new AssetPakManifest {
+            Id = "test.pack", Name = "Pack",
+            Strings = [new() { Address = strings[0].Address.ToLowerInvariant(),
+                               MaxBytes = slots[0].MaxBytes, BaseSha256 = slots[0].OriginalSha256,
+                               Text = "Pack" }]
+        };
+        built = ExecutableStrings.Build(ExecutableStrings.WithLanguage([pack], Language(strings)),
+                                        new(new(), slots, slots.Count));
+        check(built.Count == 2 && built.Single(patch => patch.Pack == "test.pack")
+                                      .Replacement.SequenceEqual(Encoding.ASCII.GetBytes("Pack")),
+              "An asset pack string wins over the game language");
+        check(ExecutableStrings.WithLanguage([], null).Count == 0,
+              "English adds no executable strings");
+    }
+    static ImportedLanguage
+    Language(List<ExecutableStringReplacement> strings) => new("", 0, 0, 0, true, [], strings);
+
     static void Selection(Action<bool, string> check) {
         var settings = new Settings { CoopMode = "offline" };
         check(settings.GameLanguage("file1") == "en" && settings.GameLanguage("file2") == "en",
@@ -212,7 +292,9 @@ internal static class GameLanguageTests {
                hash = Convert.ToHexString(SHA256.HashData(PalElf)).ToLowerInvariant();
         File.WriteAllBytes(iso, Iso(palName, PalElf, palArchive));
         ImportedLanguage Ensure(string? source, string? expected = null, string? folder = null) =>
-            GameLanguages.Ensure(data, game, source, folder ?? storage, expected ?? hash);
+            GameLanguages.Ensure(data, game, source, folder ?? storage, expected ?? hash,
+                                 _ => [new() { Address = "0x00250F30", MaxBytes = 8,
+                                               BaseSha256 = hash, BytesHex = "ce4c6f3f" }]);
 
         var imported = Ensure(iso);
         check(!imported.Reused && imported is { Tables : 2, Translated : 2, Untranslated : 2 },
@@ -235,6 +317,10 @@ internal static class GameLanguageTests {
         check(receipt.Contains("\"NETBIO00.DAT/1/0\"") &&
                   receipt.Contains(Convert.ToHexString(SHA256.HashData(usRoom)).ToLowerInvariant()),
               game + " records each table's archive index and the US table it replaces");
+
+        check(imported.Strings.Single().BytesHex == "ce4c6f3f" &&
+                  Ensure(null).Strings.Single().BytesHex == "ce4c6f3f",
+              game + " keeps the executable strings with the cache");
 
         File.Delete(iso);
         check(Ensure(iso).Reused && Ensure(null).Reused,

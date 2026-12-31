@@ -63,7 +63,8 @@ internal static class Program {
                 throw new IOException("Import the supported US game first. " + DiscValidation.RequiredFor(game));
             var language = GameLanguages.Ensure(Path.Combine(settings.ImportFolder(game), "data"), game, iso);
             System.Console.WriteLine($"{(language.Reused ? "Already imported" : "Imported")}: {language.Tables} tables, " +
-                $"{language.Translated} translated and {language.Untranslated} untranslated texts in {language.Root}");
+                $"{language.Translated} translated and {language.Untranslated} untranslated texts, " +
+                $"{language.Strings.Count} executable strings in {language.Root}");
             return 0;
         } catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) {
             Console.Error.WriteLine(error.Message);
