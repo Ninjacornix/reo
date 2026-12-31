@@ -78,7 +78,10 @@ Scope and limits:
 At each flip the GS Z buffer of the shown frame is de-swizzled into a linear buffer
 (`camera_depth.comp`, context-1 `ZBUF`, here PSMZ32 512x448). On the repeated scanout
 `present_warp.glsl` reprojects every pixel with its depth into the in-between
-camera (rotation and translation, four fixed-point iterations of a backward warp).
+camera (rotation and translation). It walks each shown ray from near to far through the
+rendered depth in 32 steps and refines the first surface it meets. The earlier version, four
+fixed-point iterations, could settle on the far side of an edge and drew a second outline of
+the player on every repeated frame.
 
 | Measurement | Result | Tool |
 |---|---|---|
@@ -89,8 +92,8 @@ camera (rotation and translation, four fixed-point iterations of a backward warp
 With lag 2 the next camera pose is already known when the repeat is shown, so the
 in-between frame is an exact interpolation, not an extrapolation. Defaults: depth
 mapping on, lag 2 (`REO_CAMERA_WARP_DEPTH=off` returns to rotation-only for first
-person). Disocclusions (background revealed behind the player during a turn) reuse
-the nearest rendered pixel. Actors still move at 30 Hz (step 2).
+person). Disocclusions (background revealed behind the player during a turn) show the
+background beside the edge. Actors still move at 30 Hz (step 2).
 
 
 ## Plan, in order
