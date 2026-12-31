@@ -240,8 +240,9 @@ class MouseLook {
         if (!window || !requested.load())
             return;
         if (!scrollInstalled) {
-            // Keep raylib's own callback working.
+            // Keep raylib's own callbacks working.
             previousScroll = glfwSetScrollCallback(window, scrolled);
+            previousEnter = glfwSetCursorEnterCallback(window, entered);
             scrollInstalled = true;
         }
         unsigned held = 0;
@@ -265,6 +266,7 @@ class MouseLook {
                 glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
             glfwGetCursorPos(window, &lastX, &lastY);
             dx = dy = wheel = 0;
+            replaced = false;
             swallowed = held;
             captured = true;
         }
@@ -274,6 +276,15 @@ class MouseLook {
         buttons = captured ? held & ~swallowed : 0;
         if (!captured)
             return;
+        if (replaced) {
+            glfwGetCursorPos(window, &lastX, &lastY);
+            replaced = false;
+        }
+        collect(window);
+    }
+
+  private:
+    void collect(GLFWwindow* window) {
         double x = 0, y = 0;
         glfwGetCursorPos(window, &x, &y);
         // Keep the fraction, so slow motion is not lost.
@@ -283,13 +294,14 @@ class MouseLook {
         lastX += stepX;
         lastY += stepY;
     }
-
-  private:
     static inline GLFWscrollfun previousScroll = nullptr;
+    static inline GLFWcursorenterfun previousEnter = nullptr;
+    bool replaced = false; // GLFW put another position in place of the accumulated motion.
     bool scrollInstalled = false, cWasDown = false, restoreCursor = false;
     unsigned lastHeld = 0, swallowed = 0;
     double lastX = 0, lastY = 0;
     static void scrolled(GLFWwindow* window, double x, double y);
+    static void entered(GLFWwindow* window, int inside);
 };
 MouseLook mouseLook;
 void MouseLook::scrolled(GLFWwindow* window, double x, double y) {
@@ -298,6 +310,18 @@ void MouseLook::scrolled(GLFWwindow* window, double x, double y) {
         mouseLook.wheel += int(std::lround(y * 120));
     if (previousScroll)
         previousScroll(window, x, y);
+}
+
+// When the server reports that the pointer entered the window, GLFW replaces the position with the
+// pointer's own, even in the disabled mode where it accumulates motion. The difference is not a
+// movement and would throw the view thousands of counts away. This runs just before that.
+void MouseLook::entered(GLFWwindow* window, int inside) {
+    if (inside && mouseLook.captured && !mouseLook.replaced) {
+        mouseLook.collect(window);
+        mouseLook.replaced = true;
+    }
+    if (previousEnter)
+        previousEnter(window, inside);
 }
 
 DualShock2State keyboardPad(GLFWwindow* window, bool enterReserved) {
@@ -595,6 +619,13 @@ void ps2HostSetMouseLook(bool enabled) {
 }
 bool ps2HostTakeMouseDelta(int* dx, int* dy, int* wheel) {
     auto& look = reo::linux_input::mouseLook;
+    // The camera asks 30 times per second while it runs. Drop the motion made during a menu, a door
+    // or a cutscene, which would otherwise turn the view at once afterwards.
+    static auto last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last > std::chrono::milliseconds(250))
+        look.dx = look.dy = look.wheel = 0;
+    last = now;
     *dx = look.dx.exchange(0);
     *dy = look.dy.exchange(0);
     *wheel = look.wheel.exchange(0);

@@ -38,6 +38,8 @@ std::set<int> keys, mouseButtons;
 bool windowFocused = true, windowHovered = true;
 int cursorMode = GLFW_CURSOR_NORMAL, rawMotion = GLFW_FALSE;
 double cursorX = 0, cursorY = 0;
+int otherEnters = 0;
+GLFWcursorenterfun enterCallback = [](GLFWwindow*, int) { ++otherEnters; };
 int otherScrolls = 0; // Scroll events that reached the callback installed before ours.
 GLFWscrollfun scrollCallback = [](GLFWwindow*, double, double) { ++otherScrolls; };
 int windowStorage = 0;
@@ -71,6 +73,10 @@ void glfwSetInputMode(GLFWwindow*, int mode, int value) {
 }
 int glfwRawMouseMotionSupported() {
     return GLFW_TRUE;
+}
+GLFWcursorenterfun glfwSetCursorEnterCallback(GLFWwindow*, GLFWcursorenterfun callback) {
+    std::swap(enterCallback, callback);
+    return callback;
 }
 GLFWscrollfun glfwSetScrollCallback(GLFWwindow*, GLFWscrollfun callback) {
     std::swap(scrollCallback, callback);
@@ -500,6 +506,23 @@ void mouseLook() {
     CHECK(motion().is(0, 0, 0));
     cursorX += .6;
     CHECK(motion().is(1, 0, 0));
+
+    // Motion made while the camera does not run is dropped.
+    cursorX += 500;
+    sample();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(motion().is(0, 0, 0));
+    cursorX += 3;
+    CHECK(motion().is(3, 0, 0));
+
+    // A pointer entering the window replaces the accumulated position: that is not motion.
+    cursorX += 7;
+    enterCallback(nullptr, GLFW_TRUE);
+    cursorX = 960;
+    cursorY = 540;
+    CHECK(motion().is(7, 0, 0) && otherEnters == 1);
+    cursorX += 3;
+    CHECK(motion().is(3, 0, 0));
 
     // C frees the cursor, and holding it does not matter.
     keys = {GLFW_KEY_C};
