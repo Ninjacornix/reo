@@ -1,0 +1,273 @@
+diff --git a/ps2xRecomp/include/ps2recomp/instructions.h b/ps2xRecomp/include/ps2recomp/instructions.h
+--- a/ps2xRecomp/include/ps2recomp/instructions.h
++++ b/ps2xRecomp/include/ps2recomp/instructions.h
+@@ -670,36 +670,21 @@
+     //     VU0_VLDQ = 0x1F    // VU0 Load/Store Quad with Decrement
+     // };
+ 
+-    // VU0 Control Register Numbers (used with CFC2/CTC2)
++    // VU0 Control Register Numbers (used with CFC2/CTC2). Selectors 0-15 are the
++    // integer registers; 19, 23-25 and 30 are reserved.
+     enum VU0ControlRegisters
+     {
+-        VU0_CR_STATUS = 0, // Status/Control register
+-        VU0_CR_MAC = 1,    // MAC flags register
+-        VU0_CR_CLIP = 5,   // Clipping flags register
+-        VU0_CR_R = 3,      // R register (Random number)
+-        VU0_CR_I = 4,      // I register (Immediate)
+-
+-        // Add missing registers
+-        VU0_CR_VPU_STAT = 2,   // VPU-STAT register
+-        VU0_CR_TPC = 6,        // T (program counter) register
+-        VU0_CR_FBRST = 8,      // VIF/VU reset register
+-        VU0_CR_VPU_STAT2 = 9,  // VPU-STAT register 2
+-        VU0_CR_TPC2 = 10,      // T (program counter) register 2
+-        VU0_CR_CMSAR1 = 11,    // Call/return address 1
+-        VU0_CR_FBRST2 = 12,    // VIF/VU reset register 2
+-        VU0_CR_VPU_STAT3 = 13, // VPU-STAT register 3
+-        VU0_CR_CMSAR2 = 14,    // Call/return address 2
+-        VU0_CR_FBRST3 = 15,    // VIF/VU reset register 3
+-        VU0_CR_VPU_STAT4 = 16, // VPU-STAT register 4
+-        VU0_CR_CMSAR3 = 17,    // Call/return address 3
+-        VU0_CR_FBRST4 = 18,    // VIF/VU reset register 4
+-        VU0_CR_ACC = 20,       // Accumulator register
+-        VU0_CR_INFO = 21,      // Information register
+-        VU0_CR_CLIP2 = 22,     // Clipping flags register 2
+-        VU0_CR_P = 26,         // P register
+-        VU0_CR_CMSAR0 = 27,    // VCALLMSR start address, in 8-byte instructions
+-        VU0_CR_ITOP = 28,      // ITOP register
+-        VU0_CR_TOP = 29        // TOP register
++        VU0_CR_STATUS = 16,   // Status flags
++        VU0_CR_MAC = 17,      // MAC flags
++        VU0_CR_CLIP = 18,     // Clipping flags
++        VU0_CR_R = 20,        // R register (random number)
++        VU0_CR_I = 21,        // I register (immediate)
++        VU0_CR_Q = 22,        // Q register (quotient)
++        VU0_CR_TPC = 26,      // Program counter
++        VU0_CR_CMSAR0 = 27,   // VCALLMSR start address, in 8-byte instructions
++        VU0_CR_FBRST = 28,    // VU0/VU1 force break and reset
++        VU0_CR_VPU_STAT = 29, // VU0/VU1 run status
++        VU0_CR_CMSAR1 = 31    // VU1 start address
+     };
+     enum VU0OPSFunctions
+     {
+diff --git a/ps2xRecomp/src/lib/code_generator.cpp b/ps2xRecomp/src/lib/code_generator.cpp
+--- a/ps2xRecomp/src/lib/code_generator.cpp
++++ b/ps2xRecomp/src/lib/code_generator.cpp
+@@ -2353,62 +2353,35 @@
+             return fmt::format("SET_GPR_VEC(ctx, {}, _mm_castps_si128(ctx->vu0_vf[{}]));", rt, rd);
+         case COP2_CFC2:
+         {
++            // Fs 0..15 select the integer VI registers.
++            if (rd < 16)
++                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vi[{}]);", rt, rd);
+             switch (rd) // Control register number is in rd
+             {
+             case VU0_CR_STATUS:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_status);", rt);
+             case VU0_CR_MAC:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_mac_flags);", rt);
+-            case VU0_CR_VPU_STAT:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_vpu_stat);", rt);
+-            case VU0_CR_R:
+-                return fmt::format("SET_GPR_VEC(ctx, {}, _mm_castps_si128(ctx->vu0_r));", rt);
+-            case VU0_CR_I:
+-                return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->vu0_i, sizeof(bits)); SET_GPR_U32(ctx, {}, bits); }}", rt);
+             case VU0_CR_CLIP:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_clip_flags);", rt);
++            case VU0_CR_R: // Only the 23 mantissa bits are readable
++                return fmt::format("SET_GPR_U32(ctx, {}, (uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r)) & 0x7FFFFF);", rt);
++            case VU0_CR_I:
++                return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->vu0_i, sizeof(bits)); SET_GPR_U32(ctx, {}, bits); }}", rt);
++            case VU0_CR_Q:
++                return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->vu0_q, sizeof(bits)); SET_GPR_U32(ctx, {}, bits); }}", rt);
+             case VU0_CR_TPC:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_tpc);", rt);
+-            case 7: // Integer register VI7
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vi[7]);", rt);
++            case VU0_CR_CMSAR0:
++                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_cmsar0);", rt);
+             case VU0_CR_FBRST:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_fbrst);", rt);
+-            case VU0_CR_VPU_STAT2:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_vpu_stat2);", rt);
+-            case VU0_CR_TPC2:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_tpc2);", rt);
++            case VU0_CR_VPU_STAT:
++                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_vpu_stat);", rt);
+             case VU0_CR_CMSAR1:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_cmsar1);", rt);
+-            case VU0_CR_FBRST2:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_fbrst2);", rt);
+-            case VU0_CR_VPU_STAT3:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_vpu_stat3);", rt);
+-            case VU0_CR_CMSAR2:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_cmsar2);", rt);
+-            case VU0_CR_FBRST3:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_fbrst3);", rt);
+-            case VU0_CR_VPU_STAT4:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_vpu_stat4);", rt);
+-            case VU0_CR_CMSAR3:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_cmsar3);", rt);
+-            case VU0_CR_FBRST4:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_fbrst4);", rt);
+-            case VU0_CR_ACC:
+-                return fmt::format("SET_GPR_VEC(ctx, {}, _mm_castps_si128(ctx->vu0_acc));", rt);
+-            case VU0_CR_INFO: // I dd found on offical docs but ok
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_info);", rt);
+-            case VU0_CR_CLIP2:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_clip_flags2);", rt);
+-            case VU0_CR_P:
+-                return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->vu0_p, sizeof(bits)); SET_GPR_U32(ctx, {}, bits); }}", rt);
+-            case VU0_CR_CMSAR0:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_cmsar0);", rt);
+-            case VU0_CR_ITOP:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_itop);", rt);
+-            case VU0_CR_TOP:
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_top);", rt); // TODO: verify vu0_top field exists in R5900Context
+             default:
+-                return fmt::format("// Unimplemented CFC2 VU CReg: {}", rt);
++                return fmt::format("// Unimplemented CFC2 VU CReg: {}", rd);
+             }
+         }
+         case COP2_QMTC2:
+@@ -2422,56 +2395,26 @@
+                 return fmt::format("ctx->vi[{}] = (uint16_t)GPR_U32(ctx, {});", rd, rt);
+             switch (rd) // Control register number is in rd
+             {
+-            case VU0_CR_STATUS:
+-                return fmt::format("ctx->vu0_status = GPR_U32(ctx, {}) & 0xFFFF;", rt);
++            case VU0_CR_STATUS: // Only the sticky flags are writable
++                return fmt::format("ctx->vu0_status = (uint16_t)((ctx->vu0_status & 0x3F) | (GPR_U32(ctx, {}) & 0xFC0));", rt);
+             case VU0_CR_MAC:
+-                return fmt::format("ctx->vu0_mac_flags = GPR_U32(ctx, {});", rt);
++            case VU0_CR_TPC:
+             case VU0_CR_VPU_STAT:
+-                return fmt::format("ctx->vu0_vpu_stat = GPR_U32(ctx, {});", rt);
++                return fmt::format("// CTC2 VU CReg {} is read-only", rd);
+             case VU0_CR_CLIP:
+                 return fmt::format("ctx->vu0_clip_flags = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_R:
+-                return fmt::format("ctx->vu0_r = _mm_castsi128_ps(GPR_VEC(ctx, {}));", rt);
++            case VU0_CR_R: // Random numbers are always in [1, 2)
++                return fmt::format("ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32((int32_t)((GPR_U32(ctx, {}) & 0x7FFFFF) | 0x3F800000)));", rt);
+             case VU0_CR_I:
+                 return fmt::format("{{ uint32_t tmp = GPR_U32(ctx, {}); std::memcpy(&ctx->vu0_i, &tmp, sizeof(tmp)); }}", rt);
+-            case VU0_CR_TPC:
+-                return fmt::format("ctx->vu0_tpc = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_FBRST:
+-                return fmt::format("ctx->vu0_fbrst = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_VPU_STAT2:
+-                return fmt::format("ctx->vu0_vpu_stat2 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_TPC2:
+-                return fmt::format("ctx->vu0_tpc2 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_CMSAR1:
+-                return fmt::format("ctx->vu0_cmsar1 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_FBRST2:
+-                return fmt::format("ctx->vu0_fbrst2 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_VPU_STAT3:
+-                return fmt::format("ctx->vu0_vpu_stat3 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_CMSAR2:
+-                return fmt::format("ctx->vu0_cmsar2 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_FBRST3:
+-                return fmt::format("ctx->vu0_fbrst3 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_VPU_STAT4:
+-                return fmt::format("ctx->vu0_vpu_stat4 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_CMSAR3:
+-                return fmt::format("ctx->vu0_cmsar3 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_FBRST4:
+-                return fmt::format("ctx->vu0_fbrst4 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_ACC:
+-                return fmt::format("ctx->vu0_acc = _mm_castsi128_ps(GPR_VEC(ctx, {}));", rt);
+-            case VU0_CR_INFO:
+-                return fmt::format("ctx->vu0_info = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_CLIP2:
+-                return fmt::format("ctx->vu0_clip_flags2 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_P:
+-                return fmt::format("{{ uint32_t tmp = GPR_U32(ctx, {}); std::memcpy(&ctx->vu0_p, &tmp, sizeof(tmp)); }}", rt);
++            case VU0_CR_Q:
++                return fmt::format("{{ uint32_t tmp = GPR_U32(ctx, {}); std::memcpy(&ctx->vu0_q, &tmp, sizeof(tmp)); }}", rt);
+             case VU0_CR_CMSAR0:
+                 return fmt::format("ctx->vu0_cmsar0 = GPR_U32(ctx, {});", rt);
+-            case VU0_CR_ITOP:
+-                return fmt::format("ctx->vu0_itop = GPR_U32(ctx, {}) & 0x3FF;", rt);
+-            case VU0_CR_TOP:
+-                return fmt::format("ctx->vu0_top = GPR_U32(ctx, {}) & 0x3FF;", rt);
++            case VU0_CR_FBRST: // Force break and reset bits do not read back
++                return fmt::format("ctx->vu0_fbrst = GPR_U32(ctx, {}) & 0x0C0C;", rt);
++            case VU0_CR_CMSAR1: // Stores the address; does not start the VU1 program
++                return fmt::format("ctx->vu0_cmsar1 = GPR_U32(ctx, {}) & 0xFFFF;", rt);
+             default:
+                 return fmt::format("// Unimplemented CTC2 VU CReg: {}", rd);
+             }
+diff --git a/ps2xTest/src/code_generator_tests.cpp b/ps2xTest/src/code_generator_tests.cpp
+--- a/ps2xTest/src/code_generator_tests.cpp
++++ b/ps2xTest/src/code_generator_tests.cpp
+@@ -653,6 +653,51 @@
+                      "integer register fields select one of 16 registers");
+         });
+ 
++        tc.Run("COP2 control selectors match the VU0 register numbers", [](TestCase &t) {
++            CodeGenerator gen({}, {});
++            const auto translate=[&](uint32_t word) {
++                Instruction inst{};
++                inst.raw=word;inst.opcode=word>>26;inst.rs=(word>>21)&31;
++                inst.rt=(word>>16)&31;inst.rd=(word>>11)&31;
++                inst.sa=(word>>6)&31;inst.function=word&63;
++                return gen.translateInstruction(inst);
++            };
++            const auto cfc2=[&](unsigned selector) { return translate(0x48420000u | (selector<<11)); };
++            const auto ctc2=[&](unsigned selector) { return translate(0x48C20000u | (selector<<11)); };
++            for (unsigned selector=0; selector<16; ++selector)
++                t.Equals(cfc2(selector),"SET_GPR_U32(ctx, 2, ctx->vi["+std::to_string(selector)+"]);",
++                         "CFC2 selectors 0-15 read the integer registers");
++
++            struct Register { unsigned selector; const char *field; bool writable; };
++            const Register registers[]={
++                {16,"ctx->vu0_status",true},{17,"ctx->vu0_mac_flags",false},{18,"ctx->vu0_clip_flags",true},
++                {20,"ctx->vu0_r",true},{21,"ctx->vu0_i",true},{22,"ctx->vu0_q",true},
++                {26,"ctx->vu0_tpc",false},{27,"ctx->vu0_cmsar0",true},{28,"ctx->vu0_fbrst",true},
++                {29,"ctx->vu0_vpu_stat",false},{31,"ctx->vu0_cmsar1",true}};
++            const auto uses=[](const std::string &code, const std::string &field) {
++                const size_t at=code.find(field);
++                if (at==std::string::npos) return false;
++                const char next=code[at+field.size()];
++                return next!='_' && (next<'0' || next>'9') && (next<'a' || next>'z');
++            };
++            for (const Register &reg : registers) {
++                t.IsTrue(uses(cfc2(reg.selector),reg.field),std::string("CFC2 reads ")+reg.field);
++                const std::string write=ctc2(reg.selector);
++                if (reg.writable)
++                    t.IsTrue(uses(write,reg.field),std::string("CTC2 writes ")+reg.field);
++                else
++                    t.Equals(write,"// CTC2 VU CReg "+std::to_string(reg.selector)+" is read-only",
++                             std::string("CTC2 ignores ")+reg.field);
++            }
++
++            // The light setup's own pair: CTC2 t0,VI21 and VMULI.xyz VF7,VF7,I.
++            t.IsTrue(uses(translate(0x48C8A800u),"ctx->vu0_i"),"CTC2 t0,VI21 writes I");
++            t.IsTrue(uses(translate(0x4BC039DEu),"ctx->vu0_i"),"VMULI reads the same I");
++            t.IsTrue(ctc2(16).find("& 0xFC0")!=std::string::npos,"only the sticky STATUS flags are writable");
++            t.IsTrue(ctc2(20).find("| 0x3F800000")!=std::string::npos,"R always holds a number in [1, 2)");
++            t.IsTrue(cfc2(20).find("& 0x7FFFFF")!=std::string::npos,"CFC2 returns the 23 mantissa bits of R");
++        });
++
+         tc.Run("FCR access uses CFC1/CTC1", [](TestCase &t) {
+             CodeGenerator gen({}, {});
+ 
+@@ -700,12 +745,12 @@
+             ctc2.opcode = OPCODE_COP2;
+             ctc2.rs = COP2_CTC2;
+             ctc2.rt = 3;
+-            ctc2.rd = VU0_CR_ITOP;
++            ctc2.rd = VU0_CR_FBRST;
+ 
+             std::string ctc2Code = gen.translateInstruction(ctc2);
+             printGeneratedCode("VU CReg access uses CFC2/CTC2 (CTC2)", ctc2Code);
+-            t.IsTrue(ctc2Code.find("ctx->vu0_itop") != std::string::npos, "CTC2 ITOP should write vu0_itop");
+-            t.IsTrue(ctc2Code.find("GPR_U32(ctx, 3) & 0x3FF") != std::string::npos, "CTC2 ITOP should mask to 10 bits");
++            t.IsTrue(ctc2Code.find("ctx->vu0_fbrst") != std::string::npos, "CTC2 FBRST should write vu0_fbrst");
++            t.IsTrue(ctc2Code.find("GPR_U32(ctx, 3) & 0x0C0C") != std::string::npos, "CTC2 FBRST should keep the enable bits only");
+             t.IsTrue(ctc2Code.find("Unimplemented CTC2 VU CReg") == std::string::npos, "CTC2 should not hit unimplemented CReg path");
+         });
+ 

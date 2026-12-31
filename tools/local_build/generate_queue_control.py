@@ -48,6 +48,14 @@ def scalar(word):
     raise ValueError("Unsupported instruction in admitted integer queue closure")
 
 
+def write_changed(output, contents):
+    """Keep an unchanged file's date, so incremental builds do not recompile its users."""
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if not output.exists() or output.read_text() != contents:
+        output.write_text(contents)
+
+
 def generate(elf, plan, output):
     image, plan = Path(elf).read_bytes(), json.loads(Path(plan).read_text())
     if plan.get("format") != 1 or hashlib.sha256(image).hexdigest() != plan["elfSha256"]:
@@ -60,8 +68,7 @@ def generate(elf, plan, output):
         # separate owned GPU source-audit adapter is installed for File #1 only.
         # Keep unsupported use explicit and refuse it before observing/mutating
         # queue state; do not reconstruct File #1 instructions from a File #2 ISO.
-        Path(output).parent.mkdir(parents=True, exist_ok=True)
-        Path(output).write_text(
+        write_changed(output,
             'inline void reo_gpu_upstream::QueueControlAdapter::State::run() {\n'
             '    throw std::invalid_argument("Owned GPU queue auditing is unavailable for File #2");\n'
             '}\n')
@@ -135,9 +142,7 @@ def generate(elf, plan, output):
         source.append(transfer or f"pc = 0x{sites[-1] + 4:x}u;")
         source.extend(["break;", "}"])
     source += ['default: throw std::invalid_argument("Queue branch target leaves actual source closure");', "} } }"]
-    output = Path(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text("\n".join(source) + "\n")
+    write_changed(output, "\n".join(source) + "\n")
 
 
 if __name__ == "__main__":

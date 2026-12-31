@@ -1,5 +1,14 @@
 # Dependency patches
 
+Patch `0143` gives the other VU0 control registers their hardware numbers: 16 STATUS,
+17 MAC, 18 CLIP, 20 R, 21 I, 22 Q, 26 TPC, 28 FBRST, 29 VPU_STAT and 31 CMSAR1. CFC2
+selectors 0-15 read the integer registers, as CTC2 already wrote them. The games' light
+setup writes its colour scale to I with CTC2, but the recompiler stored it in another
+field, so `VMULI` and `VMINII` used 0 and every light colour became black. MAC, TPC and
+VPU_STAT are read-only, and writing CMSAR1 stores the address without starting VU1. The
+complete 142-patch series reapplies at the recorded pin. A regenerated and rebuilt game
+is required.
+
 Patch `0142` maps VU0 control register 27 to CMSAR0, the `VCALLMSR` start address.
 The recompiler had it as XITOP, and `VCALLMSR` read it from `ctx->vi[27]`, past the
 16 integer registers. CTC2 and `VCALLMSR` now share `vu0_cmsar0`, CFC2 selector 7
