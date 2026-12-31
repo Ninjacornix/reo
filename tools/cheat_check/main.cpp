@@ -72,6 +72,29 @@ int main() {
         check(press(0x40) && slots[6] == 3);
         check(press(0x80) && slots[7] == 2);
         check(!press(0x40) && !press(0x80));
+        {
+            auto* partner = slots + (second ? 0x1100 : 0x10e0);
+            auto* incoming = items + 6 * 60;
+            incoming[0] = 1;
+            incoming[2] = 6;
+            setHalf(incoming, 6, 10);
+            partner[0] = 6;
+            std::swap(slots[0], partner[0]);
+            const auto snapshot = memory;
+            std::fill(memory.begin(), memory.end(), 0);
+            std::copy(snapshot.begin(), snapshot.end(), memory.begin());
+            controls = {};
+            check(controls.update(memory.data(), game, 0x320));
+            check(press(0x10) && press(0x10));
+            check(slots[0] == 6 && partner[0] == 1 && slots[4] == 5);
+            check(slots[1] == 2 && slots[2] == 3 && slots[3] == 4);
+            check(!slots[5] && !slots[6] && !slots[7]);
+            std::swap(slots[0], partner[0]);
+            partner[0] = 0;
+            std::fill_n(incoming, 60, 0);
+            check(memory == original);
+            check(press(0x40) && press(0x40) && press(0x80));
+        }
         check(press(0x20) && slots[1] == 2);
         check(press(0x40) && slots[7] == 2);
         check(press(0x20) && press(0x10) && press(0x10));
