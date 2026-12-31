@@ -815,7 +815,17 @@ public:
             } else {
                 // Keep the last movement heading when the stick returns to center.
                 reo_pad_tap::set_aim_left(-1);
-                if (magnitude > 0.f) ++tps.free_move_frames;
+                if (magnitude > 0.f) {
+                    ++tps.free_move_frames;
+                    // The game's run keeps its heading, so turn a running character toward the
+                    // stick direction here. Walking already follows the stick.
+                    if (pad.pressed & reo_pad_tap::CIRCLE) {
+                        const float turn = std::remainder(tps.yaw - std::atan2(sx, sy) - actor_angle, 6.28318530718f);
+                        const float limit = std::max(1.f, tp.turn_rate) * degrees;
+                        const float facing = actor_angle + std::clamp(turn, -limit, limit);
+                        g.put<std::int16_t>(base + actor_yaw, std::int16_t(std::lround(facing / yaw_turn)));
+                    }
+                }
             }
         } else { reo_pad_tap::set_aim_left(-1); free_aim_ms.store(0); }
 
