@@ -19,7 +19,7 @@ internal static class TextTables {
     static readonly Regex PositionTag = new(@"\A<p[0-9]+>");
     static readonly Regex LineEnding = new(@"[\r\n]*\z");
     static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    static readonly Dictionary<char, string> Glyphs = SpanishGlyphs();
+    internal static readonly Dictionary<char, string> Glyphs = SpanishGlyphs();
 
     // The US fonts read bytes C0-DF as single half-width katakana cells, which US text never uses.
     // PlayStation buttons already have full-width Shift-JIS glyphs.

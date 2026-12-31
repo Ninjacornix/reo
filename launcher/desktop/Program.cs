@@ -51,7 +51,7 @@ internal static class Program {
         }
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
-    // Until the launcher offers a game language, the import runs from the command line only.
+    // The same import as Game files > Game language, without opening the window.
     static int ImportLanguage(string game, string? iso) {
         try {
             if (game is not ("file1" or "file2"))

@@ -12,12 +12,14 @@ internal static class GameLanguageTests {
     internal static void Run(Action<bool, string> check) {
         Tables(check);
         Merging(check);
+        Fonts(check);
+        Selection(check);
         string home =
             Path.Combine(Path.GetTempPath(), "reo-languages-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(home);
         try {
-            Importing(check, home, "file1", "SLES_515.89", "SLUS_207.65", "s");
-            Importing(check, home, "file2", "SLES_533.19", "SLUS_209.84", "_spa");
+            Importing(check, home, "file1", "SLES_515.89", "SLUS_207.65", "s", "s20le04.bin");
+            Importing(check, home, "file2", "SLES_533.19", "SLUS_209.84", "_spa", "d20le04.bin");
         } finally {
             Directory.Delete(home, true);
         }
@@ -39,8 +41,10 @@ internal static class GameLanguageTests {
     static void Tables(Action<bool, string> check) {
         // Two slots, "Hi" and an empty one, laid out by hand.
         byte[] table = [
-            32, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0,
-            (byte)'H', (byte)'i', 0, 0, 0, 0, 0, 0, ..Effects(7), ..Effects(9)
+            32,          0,  0,         0,         20, 0, 0, 0, 1, 0,  0,
+            0,           24, 0,         0,         0,  0, 0, 0, 0, 24, 0,
+            0,           0,  (byte)'H', (byte)'i', 0,  0, 0, 0, 0, 0,  ..Effects(7),
+            ..Effects(9)
         ];
         // The writer packs texts tightly, so the four spare bytes above are not reproduced.
         byte[] packed = [28, ..table[1..28], ..Effects(7), ..Effects(9)];
@@ -104,8 +108,90 @@ internal static class GameLanguageTests {
               "Invalid UTF-8 is rejected");
     }
 
+    static byte[] SyntheticFont() {
+        var font = new byte[900 * 100];
+        for (int cell = 0; cell < 900; cell++)
+            for (int y = 5; y <= 16; y++)
+                for (int x = 3; x < 11; x++)
+                    font[cell * 100 + y * 5 + x / 4] |=
+                        (byte)((cell * 7 + x * 3 + y * 5 + x * y / 4) % 4 << (6 - x % 4 * 2));
+        return font;
+    }
+    static string Sha(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+
+    static void Fonts(Action<bool, string> check) {
+        byte[] font = SyntheticFont(), original = font.ToArray();
+        // Expected values come from a separate implementation of the same drawing.
+        foreach (var (name, expected) in new[] {
+                     ("s20le04.bin",
+                      "5dd94c32af6aff30053b8d36d62a0c9134f55dd66b680fb82f96fcfcc72715bb"),
+                     ("d20le04.bin",
+                      "5827d60b93d59688cea72dd8c47cbd228d8cc09930d12c2f97e034487c93fc1c"),
+                     ("d20go04.bin",
+                      "f066426730a3718b352e96a44a137f9cb54fc8a78dec7a60b8fbd47e636d488f")
+                 }) {
+            byte[] drawn = SpanishFont.Draw(name, font);
+            check(Sha(drawn) == expected, name + " gets the expected Spanish letters");
+            check(
+                drawn.Length == font.Length &&
+                    drawn[..(877 * 100)].SequenceEqual(font[..(877 * 100)]) &&
+                    drawn[(895 * 100)..(896 * 100)].SequenceEqual(font[(895 * 100)..(896 * 100)]) &&
+                    drawn[(898 * 100)..].SequenceEqual(font[(898 * 100)..]),
+                name + " keeps every other glyph");
+        }
+        check(font.SequenceEqual(original), "Drawing leaves the US font untouched");
+        check(Rejects(() => SpanishFont.Draw("s20le04.bin", font[..(897 * 100)])) &&
+                  Rejects(() => SpanishFont.Draw("s20le04.bin", font[..^ 1])) &&
+                  Rejects(() => SpanishFont.Draw("s20le04.bin", new byte[font.Length])),
+              "Short, truncated and blank fonts are rejected");
+    }
+
+    static void Selection(Action<bool, string> check) {
+        var settings = new Settings { CoopMode = "offline" };
+        check(settings.GameLanguage("file1") == "en" && settings.GameLanguage("file2") == "en",
+              "Games play in English by default");
+        settings.SetGameLanguage("es", "file2");
+        check(settings.GameLanguage("file1") == "en" &&
+                  settings.PlayedGameLanguage("file2") == "es",
+              "Each game keeps its own language");
+        foreach (string mode in new[] { "host", "join" }) {
+            settings.CoopMode = mode;
+            check(settings.PlayedGameLanguage("file2") == "en" &&
+                      settings.GameLanguage("file2") == "es",
+                  "Co-op (" + mode + ") plays in English and keeps the choice");
+        }
+        settings = System.Text.Json.JsonSerializer.Deserialize<Settings>(
+            "{\"CoopMode\":\"offline\",\"GameLanguageFile1\":\"xx\"}")!;
+        check(settings.PlayedGameLanguage("file1") == "en",
+              "Unknown languages fall back to English");
+    }
+
+    // What a launch adds to the asset overlay plan.
+    static void Launching(Action<bool, string> check, string game, string data,
+                          ImportedLanguage language) {
+        foreach (string name in new[] { "NETBIO01.DAT", "NETBIO02.DAT" })
+            File.WriteAllBytes(Path.Combine(data, name), Afs(("other.bin", [1])));
+        var index = AssetPaks.Index(data, game);
+        var layer = AssetPaks.LanguageLayer(language, index, data, []);
+        check(layer.Select(file => file.Path).Order().SequenceEqual([
+            "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/2/0", "NETBIO00.DAT/2/1"
+        ]) && layer.All(file => Path.IsPathFullyQualified(file.File) &&
+                                file.Size == new FileInfo(file.File).Length &&
+                                file.Sha256 == Sha(File.ReadAllBytes(file.File))),
+              game + " launches with the imported tables and fonts");
+        check(AssetPaks.LanguageLayer(language, index, data, ["NETBIO00.DAT/1/0"])
+                  .All(file => file.Path != "NETBIO00.DAT/1/0"),
+              game + " lets an asset pack replace a language file");
+        check(AssetPaks.LanguageLayer(null, index, data, []).Count == 0,
+              game + " replaces nothing in English");
+        var other =
+            language with { Files = [language.Files[0] with { BaseSha256 = new('0', 64) }] };
+        check(Rejects(() => AssetPaks.LanguageLayer(other, index, data, []), "does not match"),
+              game + " refuses a language made for other game data");
+    }
+
     static void Importing(Action<bool, string> check, string home, string game, string palName,
-                          string usName, string suffix) {
+                          string usName, string suffix, string textFont) {
         byte[] usRoom = TextTables.Write([Slot(1, "A door.\n"), Slot(2, "Pending")]),
                usScene = TextTables.Write([Slot(3, "Hello")]);
         byte[] untouched = TextTables.Write([Slot(4, "No PAL table")]);
@@ -117,7 +203,9 @@ internal static class GameLanguageTests {
         File.WriteAllBytes(Path.Combine(data, "NETBIO00.DAT"),
                            Afs(("other.bin", [1]),
                                ("r001.afs", Afs(("r001u.bin", usRoom), ("dm001.bin", usScene),
-                                                ("dm002.bin", untouched), ("r001j.bin", [2])))));
+                                                ("dm002.bin", untouched), ("r001j.bin", [2]))),
+                               ("romdata_usa.afs", Afs((textFont, SyntheticFont()),
+                                                       ("d20go04.bin", SyntheticFont())))));
         byte[] palArchive = Afs(("r001.afs", Afs(($"r001{suffix}.bin", palRoom), ("r001e.bin", [3]),
                                                  ($"dm001{suffix}.bin", palScene))));
         string iso = Path.Combine(home, game + "-pal.iso"),
@@ -139,6 +227,10 @@ internal static class GameLanguageTests {
               game + " caches tables with the US layout and Spanish text");
         check(!File.Exists(Path.Combine(imported.Root, "r001.afs", "dm002.bin")),
               game + " leaves untranslated tables to the US disc");
+        check(new[] { textFont, "d20go04.bin" }.All(
+                  name => File.ReadAllBytes(Path.Combine(imported.Root, "romdata_usa.afs", name))
+                              .SequenceEqual(SpanishFont.Draw(name, SyntheticFont()))),
+              game + " caches both text fonts with Spanish letters");
         string receipt = File.ReadAllText(Path.Combine(imported.Root, "language.json"));
         check(receipt.Contains("\"NETBIO00.DAT/1/0\"") &&
                   receipt.Contains(Convert.ToHexString(SHA256.HashData(usRoom)).ToLowerInvariant()),
@@ -147,6 +239,7 @@ internal static class GameLanguageTests {
         File.Delete(iso);
         check(Ensure(iso).Reused && Ensure(null).Reused,
               game + " reuses the cache without the PAL disc");
+        Launching(check, game, data, Ensure(null));
         File.WriteAllBytes(Path.Combine(imported.Root, "r001.afs", "r001u.bin"), usRoom);
         check(Rejects(() => Ensure(null), "PAL"),
               game + " asks for the PAL disc when the cache is damaged");

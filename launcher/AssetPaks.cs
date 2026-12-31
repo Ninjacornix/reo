@@ -315,9 +315,23 @@ public static class AssetPaks {
             _ = Size(archive.File, 0, archive.Size);
         }
     }
+    // The game language is the base layer: an enabled pack that replaces the same entry wins.
+    internal static List<PreparedAsset> LanguageLayer(ImportedLanguage? language, AssetIndex index, string data,
+                                                      IReadOnlyCollection<string> packPaths, CancellationToken cancel = default) {
+        var layer = new List<PreparedAsset>();
+        foreach (var asset in language?.Files ?? []) {
+            cancel.ThrowIfCancellationRequested();
+            var entry = Resolve(index, asset.Path);
+            if (packPaths.Contains(entry.Path)) continue;
+            Require(HashRange(Path.Combine(data, entry.Path.Split('/')[0]), entry.Offset, entry.Size) == asset.BaseSha256,
+                "The imported game language does not match this game's " + entry.Path + ". Remove the game and set it up again.");
+            layer.Add(asset);
+        }
+        return layer;
+    }
     public static string Prepare(List<InstalledAssetPak> packs, string data, string game, string session, string? cache = null,
-                                  CancellationToken cancel = default) {
-        if (packs.Count == 0) return "";
+                                  CancellationToken cancel = default, ImportedLanguage? language = null) {
+        if (packs.Count == 0 && language == null) return "";
         data = Path.TrimEndingDirectorySeparator(Path.GetFullPath(data));
         session = Path.GetFullPath(session);
         cache = Path.GetFullPath(cache ?? Path.Combine(Settings.Home, "asset-cache"));
@@ -377,6 +391,7 @@ public static class AssetPaks {
                 } finally { if (File.Exists(temp)) File.Delete(temp); }
             }
         }
+        prepared.AddRange(LanguageLayer(language, index, data, owners.Keys, cancel));
         Require(prepared.Count <= 4096, "Selected packs exceed 4096 replacements.");
         ValidateVirtualSizes(index, prepared, data);
         long planBytes = 48;

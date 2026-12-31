@@ -3,9 +3,15 @@
 The supported US game is always the one that runs. The launcher can read an official translation
 from the player's own PAL disc and keep it in its storage folder. No game text is redistributed.
 
-Spanish is the only language so far. The import covers room text (`rNNNu.bin`) and scene text
-(`dmNNN.bin`). The game does not use the imported text yet, so the launcher window does not show
-a language option.
+Spanish is the only language so far. It covers room text (`rNNNu.bin`) and scene text
+(`dmNNN.bin`). File #2 US does not load scene text, so its subtitles do not appear. Everything
+else stays in English.
+
+Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
+image and reads it once; after that the image is not needed. Each game keeps its own language.
+Co-op always runs in English, and the Play page says so when Spanish is selected.
+
+The import is also available from the command line:
 
 ```
 Outbreak.Launcher --import-language file1 "<PAL File #1.iso>"
@@ -14,13 +20,19 @@ Outbreak.Launcher --import-language file2 "<PAL File #2.iso>"
 
 The US game must be imported first. The launcher accepts File #1 `SLES-51589` and File #2
 `SLES-53319`, checked by the SHA-256 of their executables. Later runs verify and reuse the stored
-tables without reading the disc.
+files without reading the disc.
 
 ## Stored files
 
-`game-languages/<game>/es/` holds the tables and `language.json`. For each table the receipt lists
-the index path in the US archive (the same paths as [asset packs](ASSET_PAKS.md)), the SHA-256 of
-the US table it replaces and its own SHA-256. "Remove game" deletes the folder.
+`game-languages/<game>/es/` holds the tables, the two text fonts and `language.json`. For each file
+the receipt lists the index path in the US archive (the same paths as
+[asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. "Remove
+game" deletes the folder.
+
+## Launch
+
+The files join the asset overlay plan that asset packs use, so the game build is the same. If an
+enabled asset pack replaces the same file, the pack wins. In English nothing is added to the plan.
 
 ## Conversion
 
@@ -28,4 +40,4 @@ the US table it replaces and its own SHA-256. "Remove game" deletes the folder.
   effects, and takes only the lines from the PAL disc. Slots without Spanish text stay in English.
 - PAL text is UTF-8, while the US fonts are Shift-JIS. Accented letters and `¿ ¡ º ª °` become the
   single bytes `C0`-`D4`, which US text never uses, and buttons become their Shift-JIS pairs. The
-  US fonts show katakana in those cells until replacement glyphs are served with the text.
+  launcher draws those glyphs in the matching cells of the US fonts, from each font's own letters.
