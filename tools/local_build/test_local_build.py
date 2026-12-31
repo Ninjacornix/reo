@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -89,6 +90,14 @@ class LocalGenerationTests(unittest.TestCase):
         target = self.root / "queue.inc"
         queue(elf, self.plan(plan), target)
         self.assertIn("set32(2u, g32(0u) + 0x00000007u)", target.read_text())
+        # An unchanged body keeps its date; an altered one is restored.
+        expected = target.read_bytes()
+        os.utime(target, (1000, 1000))
+        queue(elf, self.root / "plan.json", target)
+        self.assertEqual(target.stat().st_mtime, 1000)
+        target.write_text("altered\n")
+        queue(elf, self.root / "plan.json", target)
+        self.assertEqual(target.read_bytes(), expected)
 
 
 if __name__ == "__main__":
