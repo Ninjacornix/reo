@@ -19,8 +19,10 @@
 #endif
 #include "gs_priv_atomic.h"
 #include "runtime/assets/executable_strings.h"
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
 #include "runtime/core/macos_run_control.h"
+#endif
+#ifdef __APPLE__
 #include "runtime/input/macos_input.h"
 #endif
 
@@ -1718,7 +1720,7 @@ int main(int argc, char* argv[]) {
 #ifdef _WIN32
     reo::ScopedTimerResolution timerPrecision;
 #endif
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
     reo::ScopedMacRunControl macRunControl([&runtime] { runtime.requestStop(); },
         [](const char* audio, const char* subtitles) {
             reo::audio::applyEnvironmentLevels(audio);

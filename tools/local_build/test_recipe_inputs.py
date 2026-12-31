@@ -1,6 +1,7 @@
 """Separate audited helper inputs from ordinary CPU game sources."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -34,6 +35,14 @@ class RecipeInputTests(unittest.TestCase):
             self.assertEqual(count, 1)
             self.assertEqual((root / 'result/helper.inc').read_text(), expected)
             self.assertEqual(ordinary.read_text(), ordinary_body)
+            # An unchanged result keeps its date; an altered one is restored.
+            target = root / 'result/helper.inc'
+            os.utime(target, (1000, 1000))
+            apply_plan(elf, generated, plan, root / 'result')
+            self.assertEqual(target.stat().st_mtime, 1000)
+            target.write_text('altered\n')
+            apply_plan(elf, generated, plan, root / 'result')
+            self.assertEqual(target.read_text(), expected)
 
     def test_player_build_uses_separate_exact_audit_input(self):
         self.run_plan(audit_body='tracked_helper\n', ordinary_body='ordinary_cpu_game\n')

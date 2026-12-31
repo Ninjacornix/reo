@@ -48,6 +48,17 @@ static class PlatformRuntimeTests {
                   changed.Environment["REO_LINUX_PAD_MAPPING"] ==
                       "0,1,2,3,4,5,6,7,8,9,10,11,12,13,13,15",
               "Selected pad, its profile, remapped Cross and disabled rumble reach Linux");
+        string[] live = PlatformRuntime.LiveSettings(custom, controller, linux: true).Split('\n');
+        check(live[0] == AudioLevels.From(custom).LaunchValue &&
+                  live[1] == (custom.ShowSubtitles ? "1" : "0") &&
+                  live[2..^1].Order().SequenceEqual(
+                      changed.Environment.Where(v => v.Key.StartsWith("REO_LINUX_"))
+                          .Select(v => v.Key + "=" + v.Value).Order()) &&
+                  live[^1].Length == 0,
+              "Live settings on Linux carry the same controls as a launch");
+        check(PlatformRuntime.LiveSettings(custom, controller, linux: false) ==
+                  live[0] + "\n" + live[1] + "\n",
+              "Live settings elsewhere keep only audio and subtitles");
         bool rejected = false;
         try {
             PlatformRuntime.LinuxKey(255);
