@@ -459,7 +459,7 @@ class Producer {
         constants[7] = offsetof(R5900Context, fcr31) / 4;
         constants[8] = offsetof(R5900Context, in_delay_slot) / 4;
         constants[9] = offsetof(R5900Context, branch_pc) / 4;
-        constants[10] = offsetof(R5900Context, vu0_info) / 4;
+        constants[10] = offsetof(R5900Context, vu0_i) / 4;
         meta_ = allocate(sizeof(constants), constants.data());
         prepare_ = program(modules.prepare);
         finish_ = program(modules.finish);
