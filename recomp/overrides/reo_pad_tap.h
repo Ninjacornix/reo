@@ -22,7 +22,7 @@ inline std::atomic<bool> consume_right_stick{false};
 
 // Button bits, as pad2ButtonBit in reo_hw_bridge.cpp.
 constexpr std::uint16_t L3 = 1u << 1, R3 = 1u << 2, L2 = 1u << 8, R2 = 1u << 9, L1 = 1u << 10, R1 = 1u << 11,
-                        CROSS = 1u << 14;
+                        CIRCLE = 1u << 13, CROSS = 1u << 14;
 
 // Mouse buttons for mouse look (bit 0 left, bit 1 right, bit 2 middle). Set only by a
 // camera mod built against SDK patch 0132; the bridge never links the SDK symbol
