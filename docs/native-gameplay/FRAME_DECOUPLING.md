@@ -83,6 +83,9 @@ rendered depth in 32 steps and refines the first surface it meets. The earlier v
 fixed-point iterations, could settle on the far side of an edge and drew a second outline of
 the player on every repeated frame.
 
+The followed character moves at 30 Hz, so the in-between eye only takes the camera's motion
+around it. Next to a wall the warp interpolates but never extrapolates.
+
 | Measurement | Result | Tool |
 |---|---|---|
 | Depth mapping | Z = 2^24 / forward distance (ten floor fits: a ~ 0, b 16.67–16.76 M) | `tools/hybrid/depth_calibrate.py`, dumps via `REO_CAMERA_DEPTH_DUMP` |
