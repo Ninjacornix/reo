@@ -1,5 +1,11 @@
 # Dependency patches
 
+Patch `0144` lets REO implement the mouse look functions of `0132` on Linux. The
+stubs used outside Windows and macOS become weak, so
+`runtime/input/linux_input.cpp` can replace them; other runtime consumers still
+link. Windows and macOS are unchanged. The complete 143-patch series reapplies at
+the recorded pin. A rebuilt runtime is required.
+
 Patch `0143` gives the other VU0 control registers their hardware numbers: 16 STATUS,
 17 MAC, 18 CLIP, 20 R, 21 I, 22 Q, 26 TPC, 28 FBRST, 29 VPU_STAT and 31 CMSAR1. CFC2
 selectors 0-15 read the integer registers, as CTC2 already wrote them. The games' light

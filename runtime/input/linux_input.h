@@ -16,3 +16,8 @@ void reoLinuxInputCapture(void* glfwWindow);
 // Ask the window manager to toggle fullscreen (linux_window.cpp). Weak, so the input checks link
 // without X11.
 void reoLinuxToggleFullscreen(void* glfwWindow) __attribute__((weak));
+// Mouse look for the modern camera, called by room_camera_adapter.cpp from the game thread. They
+// replace the weak stubs in PS2Recomp's Win32ModalRender.cpp.
+void ps2HostSetMouseLook(bool enabled);
+bool ps2HostTakeMouseDelta(int* dx, int* dy, int* wheel);
+unsigned ps2HostMouseButtons();

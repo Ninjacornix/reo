@@ -41,6 +41,15 @@ tab says so and the original camera is used). Settings apply on the next launch.
 Arrow keys still turn the camera like the right stick. While the camera runs, the
 game does not see the right stick, so right-stick ad-libs are off.
 
+## Linux
+
+`tools/linux/build.py` builds the native camera into both games
+(`REO_BUILD_NATIVE_ROOM_CAMERA`). Mouse look lives in `runtime/input/linux_input.cpp`:
+a click in the window captures the mouse, also in fullscreen, and `C` or leaving the
+window frees it. While the camera is on, the movement keys drive the left stick.
+The smooth camera motion below is not implemented in the Linux presenter, so the
+camera moves at the game's 30 Hz.
+
 ## Smooth camera motion (60 fps)
 
 The game updates 30 times per second. Camera motion is also shown on the in-between
@@ -54,7 +63,8 @@ Characters still move at 30 Hz. `REO_CAMERA_WARP=0` turns it off.
 
 Forward input turns the character toward the camera heading at up to `turn_rate`
 degrees per frame. Sideways and backward input use the game's camera-relative analog
-movement. Releasing the stick keeps the last movement heading. Holding aim turns the
+movement; while running, which keeps its heading, the character is turned toward the
+stick at the same rate. Releasing the stick keeps the last movement heading. Holding aim turns the
 character toward the crosshair. `face=0` leaves movement facing to the game.
 
 A frame the native camera refuses no longer shows the room's fixed angle: the original
