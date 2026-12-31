@@ -803,6 +803,60 @@ class ParallelBackend final : public Backend, private SignalInterface {
         fifo_.clear();
         installMovieOwner();
     }
+#if defined(REO_LINUX_XLIB_PRESENT)
+    // File #2 clears the Z buffer of a finished picture before showing it, and keeps the
+    // picture: a full-screen sprite at Z 0 whose alpha test always fails, with AFAIL ZB_ONLY.
+    // File #1 clears both together, once the next picture begins.
+    static bool clearsOnlyDepth(const uint8_t* data, size_t bytes) {
+        uint64_t q[14];
+        if (bytes != sizeof(q))
+            return false;
+        std::memcpy(q, data, bytes);
+        const auto corner = [&](size_t i, uint32_t axis) {
+            return int(q[i] >> (axis * 16) & 0xFFFF) / 16;
+        };
+        return (q[0] >> 60) == 1 && (q[0] >> 58 & 3) == 0 &&
+               (q[0] & 0x7FFF) == 6 &&                                           // Six A+D pairs.
+               (q[1] & 15) == 14 && q[3] == 0x47 && (q[2] & 0x3000) == 0x2000 && // TEST_1
+               (q[2] >> 16 & 7) == 3 && (q[2] & 15) == 15 && q[5] == 0 &&
+               q[4] == 6 &&                                                  // PRIM: sprite
+               q[7] == 1 && uint8_t(q[6] >> 24) == uint8_t(q[2] >> 4) &&     // RGBAQ
+               q[9] == 5 && q[11] == 5 && !(q[8] >> 32) && !(q[10] >> 32) && // XYZ2
+               corner(10, 0) - corner(8, 0) >= 512 && corner(10, 1) - corner(8, 1) >= 448;
+    }
+    // Both games draw subtitles, gauges and menus over the finished scene as one textured sprite
+    // per packet: a REGLIST tag for PRIM, RGBAQ, UV, XYZ2, UV, XYZ2 ends it.
+    enum class Flat { none, small, screen };
+    static Flat flatSprite(const uint8_t* data, size_t bytes) {
+        uint64_t q[8];
+        if (bytes < sizeof(q))
+            return Flat::none;
+        std::memcpy(q, data + bytes - sizeof(q), sizeof(q));
+        if ((q[0] >> 58) != 0x19 || (q[0] & 0x7FFF) != 1 || q[1] != 0x535310 ||
+            (q[2] & 0x17) != 0x16)
+            return Flat::none;
+        const auto extent = [&](uint32_t axis) {
+            return std::abs(int(q[7] >> (axis * 16) & 0xFFFF) - int(q[5] >> (axis * 16) & 0xFFFF)) /
+                   16;
+        };
+        return extent(0) * extent(1) > 512 * 448 / 2 ? Flat::screen : Flat::small;
+    }
+    void trackScene(uint8_t path, const uint8_t* data, size_t bytes) {
+        const Flat flat = path == 2 ? flatSprite(data, bytes) : Flat::none;
+        // The scene is drawn through path 1. A filter over the whole screen is part of it.
+        if (path == 1 || flat == Flat::screen)
+            presenter_->sceneDrawn();
+        else if (flat == Flat::small)
+            keepScene();
+    }
+    void keepScene() {
+        if (!presenter_->sceneWanted())
+            return;
+        gs_->flush();
+        const auto& frame = gs_->get_register_state().ctx[0].frame.desc;
+        presenter_->keepScene(uint32_t(frame.FBP) * 32u, uint32_t(frame.FBW));
+    }
+#endif
     void rawGif(uint8_t path, const uint8_t* data, size_t bytes) override {
         ThreadIndexScope threadIndex;
         requireLive();
@@ -823,6 +877,17 @@ class ParallelBackend final : public Backend, private SignalInterface {
         }
         if (residentGeometry_)
             residentGeometry_->guardPublishedEffects();
+#if defined(REO_LINUX_XLIB_PRESENT)
+        if (presenter_ && reo::performance::warp::current_serial()) {
+            trackScene(path, data, bytes);
+            if (clearsOnlyDepth(data, bytes)) {
+                gs_->flush();
+                presenter_->keepDepth();
+                // Its inventory follows, partly drawn through path 1 as well.
+                keepScene();
+            }
+        }
+#endif
         std::vector<uint64_t> aligned(bytes / 8);
         std::memcpy(aligned.data(), data, bytes);
         const auto* input = reinterpret_cast<const uint8_t*>(aligned.data());
@@ -1095,7 +1160,7 @@ class ParallelBackend final : public Backend, private SignalInterface {
                     const size_t circuit = (capture.registers[0] & 1u) ? 7 : 9;
                     reo::performance::warp::scanout_fbp.store(
                         uint32_t(capture.registers[circuit] & 0x1FF), std::memory_order_relaxed);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(REO_LINUX_XLIB_PRESENT)
                     // Depth source for the presentation warp: the context-1 Z buffer
                     // (ZBP in 2048-word pages, the swizzle base in 64-word blocks).
                     const auto& state = gs_->get_register_state();
@@ -1104,6 +1169,14 @@ class ParallelBackend final : public Backend, private SignalInterface {
                     presenter_->setDepthSource(gs_->resident_vram_buffer(), uint32_t(zbuf.ZBP) * 32u,
                                                uint32_t(frame.FBW), uint32_t(zbuf.PSM) | 0x30u,
                                                scanout.internal_width, scanout.internal_height);
+#endif
+#if defined(REO_LINUX_XLIB_PRESENT)
+                    // DISPFB: FBP in 2048-word pages, then FBW and PSM.
+                    const uint64_t display = capture.registers[circuit];
+                    presenter_->setScanoutTick(capture.tick);
+                    presenter_->setColorSource(uint32_t(display & 0x1FF) * 32u,
+                                               uint32_t(display >> 9) & 0x3F,
+                                               uint32_t(display >> 15) & 0x1F);
 #endif
                 }
                 complete = presenter_->present(scanout.image, false, target.linear);

@@ -12,6 +12,11 @@ vec2 warpRotation(vec2 picture, vec4 r0, vec4 r1, vec4 r2) {
     vec2 ndc = v.xy / v.z;
     return clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(1.0));
 }
+// Marked by linux/overlay_mask.comp: a flat drawing such as a subtitle, not the scene.
+bool warpFixed(vec2 picture, uvec2 size) {
+    uvec2 at = uvec2(clamp(picture, vec2(0.0), vec2(0.99999)) * vec2(size));
+    return depthValues.values[at.y * size.x + at.x] == 0xffffffffu;
+}
 float warpDistance(vec2 ndc, uvec2 size, vec4 params) {
     vec2 picture = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(0.99999));
     uvec2 at = uvec2(picture * vec2(size));
@@ -28,6 +33,7 @@ vec2 warpAt(vec3 far, vec3 near, float w, vec2 tan2, out float depth) {
 }
 vec2 warpDepth(vec2 picture, vec4 r0, vec4 r1, vec4 r2, vec4 params, uvec2 size) {
     mat3 m = mat3(vec3(r0.x, r1.x, r2.x), vec3(r0.y, r1.y, r2.y), vec3(r0.z, r1.z, r2.z));  // rows r0..r2
+    if (warpFixed(picture, size)) return picture;
     vec2 tan2 = params.xy;
     vec2 q = vec2(picture.x * 2.0 - 1.0, 1.0 - picture.y * 2.0);
     // Walk the shown ray from near to far through the rendered depth. The first surface it
@@ -60,7 +66,8 @@ vec2 warpDepth(vec2 picture, vec4 r0, vec4 r1, vec4 r2, vec4 params, uvec2 size)
         } else if (isOpen) open = at;
         wasOpen = isOpen;
     }
-    return clamp(vec2(open.x * 0.5 + 0.5, 0.5 - open.y * 0.5), vec2(0.0), vec2(1.0));
+    vec2 found = clamp(vec2(open.x * 0.5 + 0.5, 0.5 - open.y * 0.5), vec2(0.0), vec2(1.0));
+    return warpFixed(found, size) ? picture : found;  // No second copy of a subtitle.
 }
 vec2 warpPicture(vec2 picture, vec4 r0, vec4 r1, vec4 r2, vec4 params, uvec4 info) {
     if (info.x == 1u) return warpRotation(picture, r0, r1, r2);

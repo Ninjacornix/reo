@@ -70,6 +70,7 @@ struct View {
     int64_t ms{}; uint64_t serial{};
     float subject[3]{};  // position of the followed character
     bool near_wall{};    // the eye is held in front of a wall
+    uint64_t tick{};     // guest vertical blank count at the camera evaluation
 };
 constexpr unsigned ring_size = 8;
 inline std::atomic<uint32_t> sequence{0};  // seqlock: odd while writing
@@ -120,12 +121,12 @@ inline void write_begin() {
 }
 inline void write_end() { sequence.store(sequence.load(std::memory_order_relaxed) + 1, std::memory_order_release); }
 inline void publish(const float eye[3], const float forward[3], float lens, bool rotation_only,
-                    const float subject[3], bool near_wall) {
+                    const float subject[3], bool near_wall, uint64_t tick) {
     write_begin();
     const auto serial = ++latest_serial;
     ring[serial % ring_size] = View{{eye[0], eye[1], eye[2]}, {forward[0], forward[1], forward[2]}, lens,
                                     rotation_only, true, steady_ms(), serial,
-                                    {subject[0], subject[1], subject[2]}, near_wall};
+                                    {subject[0], subject[1], subject[2]}, near_wall, tick};
     write_end();
 }
 inline void clear() {
@@ -148,6 +149,17 @@ inline bool read(View (&out)[ring_size], uint64_t& serial) {
 inline uint64_t current_serial() {
     View views[ring_size]; uint64_t serial = 0;
     return read(views, serial) ? serial : 0;
+}
+// The camera view drawn in the frame that reached the display at guest vertical blank `tick`:
+// the newest one evaluated at least `display_ticks` before. Guest time does not depend on how
+// far the host's drawing is behind the game. 0 without one.
+constexpr uint64_t display_ticks = 3;
+inline uint64_t shown_serial(uint64_t tick) {
+    View views[ring_size]; uint64_t latest = 0, found = 0;
+    if (!read(views, latest)) return 0;
+    for (const auto& v : views)
+        if (v.valid && v.tick + display_ticks <= tick && v.serial > found) found = v.serial;
+    return found;
 }
 // mode: 0 none, 1 rotation, 2 depth. Rotation mode: rows map shown NDC (nx, ny, 1)
 // to the rendered frame (v = M q, ndc = v.xy / v.z). Depth mode: rows hold the

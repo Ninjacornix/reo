@@ -1,0 +1,27 @@
+#version 450
+// Keeps subtitles, the infection gauge and other flat drawings out of the presentation warp. The
+// game draws them over the finished scene, so the warp would move them with the scenery behind
+// them. They are the pixels that differ from the picture kept before the first of them.
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_8bit_storage : require
+#include "swizzle_utils.h"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) readonly buffer Vram { uint words[]; } vram;
+layout(set = 0, binding = 1, std430) writeonly buffer Depth { uint values[]; } depth;
+layout(set = 0, binding = 2, std430) readonly buffer Scene { uint values[]; } scene;
+layout(push_constant) uniform Controls { uint base, stride, width, height; } p;
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy), size = ivec2(p.width, p.height);
+    if (at.x >= size.x || at.y >= size.y) return;
+    // One pixel around them too: the final pass filters neighbouring pixels together.
+    ivec2 low = max(at - 1, ivec2(0)), high = min(at + 1, size - 1);
+    for (int y = low.y; y <= high.y; ++y)
+        for (int x = low.x; x <= high.x; ++x) {
+            uint now = vram.words[swizzle_PS2(uint(x), uint(y), p.base, p.stride, PSMCT32, 4194303u)];
+            if (((now ^ scene.values[uint(y) * p.width + uint(x)]) & 0xffffffu) != 0u) {
+                depth.values[uint(at.y) * p.width + uint(at.x)] = 0xffffffffu;  // See present_warp.glsl.
+                return;
+            }
+        }
+}
