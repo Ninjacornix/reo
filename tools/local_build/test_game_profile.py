@@ -1,6 +1,7 @@
 """Portable worker game selection and original-runtime queue safety."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -103,6 +104,9 @@ class GameProfileTests(unittest.TestCase):
         self.assertIn("throw std::invalid_argument", source)
         self.assertNotIn("tick(", source)
         self.assertNotIn("set64(", source)
+        os.utime(output, (1000, 1000))
+        queue(elf, plan, output)
+        self.assertEqual(output.stat().st_mtime, 1000)
 
     def test_original_runtime_mode_rejects_other_games_and_instruction_claims(self):
         for game, blocks in (("file1", []), ("file2", [{"pc": 0x100000, "sites": [0x100000]}])):

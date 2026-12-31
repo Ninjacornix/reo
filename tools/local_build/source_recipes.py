@@ -79,9 +79,11 @@ def apply_plan(elf, generated, plan, output):
         result = apply_recipe(base.read_text(), recipe)
         result = re.sub(r"REO_LOCAL_WORD_([0-9a-f]+)", witness, result)
         target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_suffix(target.suffix + ".pending")
-        temporary.write_text(result)
-        temporary.replace(target)
+        # An unchanged source keeps its date, so incremental builds do not recompile it.
+        if not target.exists() or target.read_text() != result:
+            temporary = target.with_suffix(target.suffix + ".pending")
+            temporary.write_text(result)
+            temporary.replace(target)
     return len(plan["recipes"])
 
 

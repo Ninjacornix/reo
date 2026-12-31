@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <linux/input.h>
+#include <map>
 #include <mutex>
 #include <string>
 #include <sys/ioctl.h>
@@ -23,7 +24,7 @@ namespace {
 std::mutex mutex;
 std::array<DualShock2State, 2> controllers{};
 DualShock2State keyboard{};
-bool focused = false;
+bool focused = false, keyboardEnabled = true;
 std::atomic<uint32_t> motors{0};
 constexpr float triggerThreshold = .12f;
 constexpr PS2Button pressureButtons[12] = {PS2_RIGHT,    PS2_LEFT,   PS2_UP,    PS2_DOWN,
@@ -44,8 +45,8 @@ constexpr Binding bindings[] = {
     {GLFW_GAMEPAD_BUTTON_A, PS2_CROSS},        {GLFW_GAMEPAD_BUTTON_X, PS2_SQUARE},
 };
 
-// Linux counterparts of the REO_MACOS_* overrides, with GLFW key codes. A malformed variable
-// is ignored as a whole. Key codes below GLFW_KEY_SPACE leave a button unbound.
+// Linux counterparts of the REO_MACOS_* overrides, with GLFW key codes. A malformed value is
+// ignored as a whole. Key codes below GLFW_KEY_SPACE leave a button unbound.
 struct Configuration {
     // The Windows and macOS default keys, indexed by PS2 button bit.
     std::array<int, 16> key{GLFW_KEY_BACKSPACE, GLFW_KEY_Z, GLFW_KEY_X,     GLFW_KEY_ENTER,
@@ -62,9 +63,11 @@ struct Configuration {
     float deadzone = .15f;
     int device = -1; // -1 auto, -2 keyboard, otherwise gamepad index.
     bool rumble = true;
-    Configuration() {
-        auto parse = [](const char* name, auto& result, int maximum) {
-            const char* value = std::getenv(name);
+    bool operator==(const Configuration&) const = default;
+    // Applies the values that lookup finds and keeps the others.
+    template <typename Lookup> void apply(Lookup lookup) {
+        auto parse = [&lookup](const char* name, auto& result, int maximum) {
+            const char* value = lookup(name);
             if (!value)
                 return;
             auto parsed = result;
@@ -82,25 +85,32 @@ struct Configuration {
         parse("REO_LINUX_KEYS", key, GLFW_KEY_LAST);
         parse("REO_LINUX_CAMERA_KEYS", camera, GLFW_KEY_LAST);
         parse("REO_LINUX_MOUSE_BUTTONS", mouse, 16);
-        if (const char* value = std::getenv("REO_LINUX_SWAP_STICKS"))
+        if (const char* value = lookup("REO_LINUX_SWAP_STICKS"))
             swapSticks = *value == '1';
-        if (const char* value = std::getenv("REO_LINUX_INVERT_RIGHT_Y"))
+        if (const char* value = lookup("REO_LINUX_INVERT_RIGHT_Y"))
             invertRightY = *value == '1';
         parse("REO_LINUX_PAD_MAPPING", mapping, 16);
-        if (const char* value = std::getenv("REO_LINUX_DEADZONE"))
+        if (const char* value = lookup("REO_LINUX_DEADZONE"))
             deadzone = std::clamp(std::atoi(value), 0, 30) / 100.0f;
-        if (const char* value = std::getenv("REO_LINUX_INPUT_DEVICE")) {
+        if (const char* value = lookup("REO_LINUX_INPUT_DEVICE")) {
             if (std::strcmp(value, "keyboard") == 0)
                 device = -2;
-            else if (std::strcmp(value, "auto") != 0)
+            else if (std::strcmp(value, "auto") == 0)
+                device = -1;
+            else
                 device = std::clamp(std::atoi(value), 0, 3);
         }
-        if (const char* value = std::getenv("REO_LINUX_RUMBLE"))
+        if (const char* value = lookup("REO_LINUX_RUMBLE"))
             rumble = *value != '0';
     }
 };
-const Configuration& config() {
-    static const Configuration value;
+// Window thread only, like everything that reads it.
+Configuration& config() {
+    static Configuration value = [] {
+        Configuration launch;
+        launch.apply([](const char* name) { return std::getenv(name); });
+        return launch;
+    }();
     return value;
 }
 
@@ -119,6 +129,32 @@ void logConfiguration() {
                  join(c.key).c_str(), join(c.camera).c_str(), join(c.mouse).c_str(),
                  join(c.mapping).c_str(), int(std::lround(c.deadzone * 100)), int(c.swapSticks),
                  int(c.invertRightY), c.device, int(c.rumble));
+}
+
+// The launcher replaces its live settings file when a control changes. After the audio and subtitle
+// lines it holds the same REO_LINUX_* values as the environment, one NAME=value per line.
+void reloadConfiguration() {
+    using Clock = std::chrono::steady_clock;
+    static const char* const path = std::getenv("REO_MACOS_LIVE_SETTINGS");
+    static Clock::time_point next{};
+    const auto now = Clock::now();
+    if (!path || now < next)
+        return;
+    next = now + std::chrono::milliseconds(250);
+    std::ifstream file(path);
+    std::map<std::string, std::string> values;
+    for (std::string line; std::getline(file, line);)
+        if (const auto equals = line.find('='); equals != std::string::npos)
+            values[line.substr(0, equals)] = line.substr(equals + 1);
+    Configuration updated = config();
+    updated.apply([&values](const char* name) {
+        const auto found = values.find(name);
+        return found == values.end() ? nullptr : found->second.c_str();
+    });
+    if (updated == config())
+        return;
+    config() = updated;
+    logConfiguration();
 }
 
 DualShock2State remap(const DualShock2State& source) {
@@ -374,6 +410,7 @@ bool fullscreenChord(GLFWwindow* window) {
 void capture(void* glfwWindow) {
     static const bool logged = (logConfiguration(), true);
     (void)logged;
+    reloadConfiguration();
     auto* window = static_cast<GLFWwindow*>(glfwWindow);
     const bool active = window && glfwGetWindowAttrib(window, GLFW_FOCUSED);
     const int device = config().device;
@@ -425,6 +462,7 @@ void capture(void* glfwWindow) {
     controllers = pads;
     keyboard = keyPad;
     focused = active;
+    keyboardEnabled = device < 0;
 }
 
 DualShock2State read(int port, bool includeKeyboard) {
@@ -434,7 +472,7 @@ DualShock2State read(int port, bool includeKeyboard) {
     if (!focused)
         return result;
     result = controllers[port & 1];
-    if ((port & 1) == 0 && includeKeyboard && config().device < 0) {
+    if ((port & 1) == 0 && includeKeyboard && keyboardEnabled) {
         result.buttons &= keyboard.buttons;
         for (unsigned i = 0; i < 12; ++i)
             result.pressure[i] = std::max(result.pressure[i], keyboard.pressure[i]);

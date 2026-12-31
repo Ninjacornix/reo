@@ -458,7 +458,7 @@ class Bridge {
         opaque(uint32_t(offsetof(R5900Context, vu0_vf)) + 4u * 16u, 9u * 16u);
         opaque(uint32_t(offsetof(R5900Context, vu0_acc)), 16u);
         opaque(uint32_t(offsetof(R5900Context, vu0_q)), 4u);
-        opaque(uint32_t(offsetof(R5900Context, vu0_info)), 4u);
+        opaque(uint32_t(offsetof(R5900Context, vu0_i)), 4u);
         markOpaqueRam(actual_.packet + PayloadOffset, PayloadBytes);
         //199A90's96-byte private stack writes are GPU-generated. Parent saved
         //callee GPR metadata at frame..frame+70 remains source-preserved on CPU.
