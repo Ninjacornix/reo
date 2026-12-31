@@ -80,6 +80,36 @@ int main() {
         check(!press(0x80));
         setWord(metadata, 2 * 24, 0);
         check(memory == original);
+        // Alyssa keeps four lockpicks where the others have an empty bank.
+        character = 5;
+        for (unsigned h = 11; h <= 14; ++h) {
+            slots[h - 6] = h;
+            items[h * 60] = 1;
+            items[h * 60 + 2] = h;
+            items[h * 60 + 0x2b] = 5;
+            setHalf(items, h * 60 + 6, 403 + h);
+        }
+        const auto lockpicks = memory;
+        auto intact = [&] {
+            return slots[4] == 5 && slots[5] == 11 && slots[6] == 12 && slots[7] == 13 && slots[8] == 14;
+        };
+        check(press(0x40) && slots[9] == 4 && !slots[3] && intact());
+        check(press(0x40) && slots[10] == 3 && intact());
+        check(press(0x80) && slots[11] == 2 && intact());
+        check(!press(0x40) && !press(0x80) && intact());
+        check(press(0x20) && slots[1] == 2 && !slots[11] && intact());
+        check(press(0x10) && press(0x10) && !slots[9] && intact());
+        check(!press(0x10) && !press(0x20));
+        for (unsigned i = 1; i < 4; ++i) slots[i] = i + 1;
+        check(memory == lockpicks);
+        // The game can move a large item before the lockpicks when it reorders the bank.
+        slots[3] = 0;
+        slots[5] = 4;
+        for (unsigned h = 11; h <= 14; ++h) slots[h - 5] = h;
+        check(press(0x10) && slots[3] == 4 && intact() && !slots[9]);
+        check(memory == lockpicks);
+        for (unsigned i = 5; i < 9; ++i) slots[i] = 0;
+        character = 0;
         slots[-8] = 4;
         slots[-7] = 3;
         check(press(0x40) && slots[5] == 2 && slots[1] == 3 && slots[2] == 4);
