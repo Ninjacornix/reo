@@ -40,9 +40,12 @@ def generate(elf_path, manifest_path, output):
             lines.append("{" + ",".join(f"0x{field:x}u" for field in values) + "},")
             total += 1
         target = out / name
-        temporary = target.with_suffix(".tmp")
-        temporary.write_text("\n".join(lines) + "\n")
-        temporary.replace(target)
+        contents = "\n".join(lines) + "\n"
+        # An unchanged catalogue keeps its date, so incremental builds do not recompile its users.
+        if not target.exists() or target.read_text() != contents:
+            temporary = target.with_suffix(".tmp")
+            temporary.write_text(contents)
+            temporary.replace(target)
     return total
 
 

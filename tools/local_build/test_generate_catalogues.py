@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -37,6 +38,17 @@ class CatalogueTests(unittest.TestCase):
         source = (self.root / "generated/sample.inc").read_text()
         self.assertIn("{0x1000u,0x11223344u,0x1000u}", source)
         self.assertIn("{0x1004u,0x55667788u,0x1000u}", source)
+
+    def test_unchanged_catalogue_keeps_its_date_and_an_altered_one_is_restored(self):
+        self.run_plan()
+        target = self.root / "generated/sample.inc"
+        expected = target.read_bytes()
+        os.utime(target, (1000, 1000))
+        self.run_plan()
+        self.assertEqual(target.stat().st_mtime, 1000)
+        target.write_text("altered\n")
+        self.run_plan()
+        self.assertEqual(target.read_bytes(), expected)
 
     def test_wrong_revision_does_not_create_outputs(self):
         self.manifest["elfSha256"] = "0" * 64
