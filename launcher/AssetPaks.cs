@@ -216,6 +216,35 @@ public static class AssetPaks {
         Require(selected.Count == 0 || settings.ResolvedCoopMode == "offline", "Asset packs currently support solo play only. Disable them before hosting or joining co-op.");
         return selected;
     }
+    // Lists the AFS archive stored at start..start+length; entry offsets are absolute in the stream.
+    internal static void IndexArchive(Stream stream, long start, long size, string name, List<AssetIndexEntry> entries, CancellationToken cancel) {
+        using var reader = new BinaryReader(stream, Encoding.ASCII, true);
+        void Walk(long offset, long length, string path, string label, int depth) {
+            cancel.ThrowIfCancellationRequested();
+            Require(offset >= 0 && length >= 0 && offset <= stream.Length && length <= stream.Length - offset, "Invalid asset archive extent.");
+            stream.Position = offset;
+            bool isArchive = length >= 4 && reader.ReadUInt32() == 0x00534641;
+            if (depth > 0) entries.Add(new(path, label, offset, length, isArchive));
+            Require(entries.Count <= 200000, "Asset index exceeds entry limit.");
+            if (!isArchive) return;
+            Require(depth < 4 && length >= 16, "Invalid AFS nesting or header.");
+            uint count = reader.ReadUInt32(); Require(count is > 0 and <= 100000 && 16L + count * 8L <= length, "Invalid AFS count.");
+            var table = new (uint Offset, uint Size)[count];
+            for (int i = 0; i < count; i++) {
+                table[i] = (reader.ReadUInt32(), reader.ReadUInt32());
+                Require(table[i].Offset >= 16L + count * 8L && table[i].Offset % 2048 == 0 &&
+                    (long)table[i].Offset + table[i].Size <= length, "AFS entry exceeds its archive or is unaligned.");
+            }
+            uint namesOffset = reader.ReadUInt32(), namesSize = reader.ReadUInt32();
+            Require((long)namesOffset + namesSize <= length && namesSize <= count * 48L + 2048, "Invalid AFS name table.");
+            stream.Position = offset + namesOffset; var names = reader.ReadBytes((int)namesSize);
+            for (int i = 0; i < count; i++) {
+                string childName = names.Length >= (i + 1) * 48 ? Encoding.ASCII.GetString(names, i * 48, 32).Split('\0')[0] : "";
+                Walk(offset + table[i].Offset, table[i].Size, path + "/" + i, childName, depth + 1);
+            }
+        }
+        Walk(start, size, name, name, 0);
+    }
     public static AssetIndex Index(string data, string game, string? indexFile = null, CancellationToken cancel = default) {
         _ = Expected(game);
         var archives = new List<AssetArchive>(); var entries = new List<AssetIndexEntry>();
@@ -224,32 +253,8 @@ public static class AssetPaks {
             string source = Path.Combine(data, name); var info = new FileInfo(source);
             Require(info.Exists && info.Length < 0x100000000L, "Missing or oversized original asset archive: " + name);
             archives.Add(new(name, info.Length, info.LastWriteTimeUtc.Ticks));
-            using var stream = File.OpenRead(source); using var reader = new BinaryReader(stream);
-            void Walk(long offset, long length, string path, string label, int depth) {
-                cancel.ThrowIfCancellationRequested();
-                Require(offset >= 0 && length >= 0 && offset <= stream.Length && length <= stream.Length - offset, "Invalid asset archive extent.");
-                stream.Position = offset;
-                bool isArchive = length >= 4 && reader.ReadUInt32() == 0x00534641;
-                if (depth > 0) entries.Add(new(path, label, offset, length, isArchive));
-                Require(entries.Count <= 200000, "Asset index exceeds entry limit.");
-                if (!isArchive) return;
-                Require(depth < 4 && length >= 16, "Invalid AFS nesting or header.");
-                uint count = reader.ReadUInt32(); Require(count is > 0 and <= 100000 && 16L + count * 8L <= length, "Invalid AFS count.");
-                var table = new (uint Offset, uint Size)[count];
-                for (int i = 0; i < count; i++) {
-                    table[i] = (reader.ReadUInt32(), reader.ReadUInt32());
-                    Require(table[i].Offset >= 16L + count * 8L && table[i].Offset % 2048 == 0 &&
-                        (long)table[i].Offset + table[i].Size <= length, "AFS entry exceeds its archive or is unaligned.");
-                }
-                uint namesOffset = reader.ReadUInt32(), namesSize = reader.ReadUInt32();
-                Require((long)namesOffset + namesSize <= length && namesSize <= count * 48L + 2048, "Invalid AFS name table.");
-                stream.Position = offset + namesOffset; var names = reader.ReadBytes((int)namesSize);
-                for (int i = 0; i < count; i++) {
-                    string childName = names.Length >= (i + 1) * 48 ? Encoding.ASCII.GetString(names, i * 48, 32).Split('\0')[0] : "";
-                    Walk(offset + table[i].Offset, table[i].Size, path + "/" + i, childName, depth + 1);
-                }
-            }
-            Walk(0, info.Length, name, name, 0);
+            using var stream = File.OpenRead(source);
+            IndexArchive(stream, 0, info.Length, name, entries, cancel);
         }
         var result = new AssetIndex(1, game, Expected(game), archives, entries);
         if (indexFile != null) {

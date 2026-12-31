@@ -60,6 +60,8 @@
     <Compile Include="../UpdateWorker.cs" Link="Shared/UpdateWorker.cs" />
     <Compile Include="../BackgroundVideoTool.cs" Link="Shared/BackgroundVideoTool.cs" />
     <Compile Include="../BackgroundVideos.cs" Link="Shared/BackgroundVideos.cs" />
+    <Compile Include="../TextTables.cs" Link="Shared/TextTables.cs" />
+    <Compile Include="../GameLanguages.cs" Link="Shared/GameLanguages.cs" />
     <Compile Include="../GameFont.cs" Link="Shared/GameFont.cs" />
     <Compile Include="../GamePreviewAssets.cs" Link="Shared/GamePreviewAssets.cs" />
     <Compile Include="../GamePreviewAnimation.cs" Link="Shared/GamePreviewAnimation.cs" />
