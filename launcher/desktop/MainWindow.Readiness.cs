@@ -59,7 +59,7 @@ public partial class MainWindow {
             Status.Text = "Could not open " + target;
         }
     }
-    enum NextAction { None, Releases, Setup, ChooseIso, Build, Driver, TrySoftware }
+    enum NextAction { None, Releases, Setup, ChooseIso, Build, Driver, TryGpu, TrySoftware }
     NextAction nextAction;
     string readinessStatus = "";
     readonly Dictionary<string, DiscCheck> readinessDiscChecks = new();
@@ -69,6 +69,10 @@ public partial class MainWindow {
         if (known?.Matches(iso, edition) != true) known = null;
         // Ready to play; on Windows without a Vulkan device the game uses software rendering (#130).
         var ready = vulkan ? ("", "", NextAction.None)
+                    : VulkanProbe.Cached is { LoaderPresent: true, Usable: false } probe
+                        ? settings.SoftwareRendering
+                            ? ("Very slow mode", "Software rendering is enabled. You can retry Vulkan with the game renderer.", NextAction.TryGpu)
+                            : ("Vulkan check failed", probe.Reason + ". Play will try Vulkan anyway. If startup fails, update your driver or use software rendering.", NextAction.TrySoftware)
                     : !settings.SoftwareRendering
                         ? ("No Vulkan graphics driver",
                            "The game needs a Vulkan graphics driver to run at playable speed, and none was found. " +
@@ -113,7 +117,7 @@ public partial class MainWindow {
     static string NextStepActionLabel(NextAction action, bool invalidDisc, bool gamePak = false) => action switch {
         NextAction.Releases => "Open downloads", NextAction.Setup => "Game files",
         NextAction.ChooseIso => gamePak ? (invalidDisc ? "Choose another PAK" : "Choose PAK") : (invalidDisc ? "Choose another ISO" : "Choose ISO"),
-        NextAction.Build => "Build game", NextAction.TrySoftware => "Try anyway (very slow)", _ => "Get driver"
+        NextAction.Build => "Build game", NextAction.TryGpu => "Try Vulkan", NextAction.TrySoftware => "Use software (very slow)", _ => "Get driver"
     };
     void RefreshNextStep(bool packaged, bool kit, bool built, bool vulkan, bool roomy) {
         if (discCheck != null) readinessDiscChecks[discCheck.Game] = discCheck;
@@ -171,8 +175,9 @@ public partial class MainWindow {
         case NextAction.Driver:
             OpenExternal(DriverPage(graphicsCards));
             break;
+        case NextAction.TryGpu:
         case NextAction.TrySoftware:
-            settings.SoftwareRendering = true;
+            settings.SoftwareRendering = nextAction == NextAction.TrySoftware;
             try { settings.Save(); } catch (IOException error) { Status.Text = error.Message; }
             RefreshReadyCheck();
             break;

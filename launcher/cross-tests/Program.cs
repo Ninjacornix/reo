@@ -32,6 +32,11 @@ Storage.Configure(root,home);
 int passed=0;var failures=new List<string>();
 void Check(bool ok,string message){if(ok)passed++;else failures.Add(message);}
 try {
+var missing = new VulkanProbe.Result(false, "missing", LoaderPresent: false);
+var uncertain = new VulkanProbe.Result(false, "failed");
+Check(!missing.CanLaunch(false) && missing.CanLaunch(true) && missing.UseSoftware(true), "Missing loader requires software opt-in");
+Check(uncertain.CanLaunch(false) && !uncertain.UseSoftware(false) && uncertain.UseSoftware(true), "Failed probe allows GPU retry or software");
+Check(!new VulkanProbe.Result(true, "ok").UseSoftware(true), "Detected GPU supersedes prior fallback");
 try{await CompilerDownloadTests.Run(Check);}catch(Exception e){failures.Add("CompilerDownload: "+e);}
 try{PlatformPathsTests.Run(Check);}catch(Exception e){failures.Add("PlatformPaths: "+e);}
 try{PlatformRuntimeTests.Run(Check);}catch(Exception e){failures.Add("PlatformRuntime: "+e);}

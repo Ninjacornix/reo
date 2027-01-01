@@ -279,11 +279,13 @@ public sealed class GameSession {
         // PC, so it is only used when the player chose it. Request it and OpenGL
         // presentation up front, so the window is set up for the path that draws.
         var vulkan = VulkanProbe.Check();
-        if (!vulkan.Usable && !settings.SoftwareRendering)
+        // A minimal probe can fail on a working driver (#181). Let the game
+        // try its own Vulkan initialization when the loader is available.
+        if (!vulkan.CanLaunch(settings.SoftwareRendering))
             throw new IOException("No Vulkan graphics driver was found (" + vulkan.Reason + "), so the game " +
-                                  "cannot run at playable speed. Install a Vulkan driver, or choose Try anyway " +
+                                  "cannot run at playable speed. Install a Vulkan driver, or choose Use software " +
                                   "on the Play page to run it very slowly.");
-        CompatibilityMode = vulkan.Usable ? null : vulkan.Reason;
+        CompatibilityMode = vulkan.UseSoftware(settings.SoftwareRendering) ? vulkan.Reason : null;
         if (CompatibilityMode != null) {
             Set("REO_GS_BACKEND", "software");
             Set("REO_GS_GPU_PRESENT", "0");
