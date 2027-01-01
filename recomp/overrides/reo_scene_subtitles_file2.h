@@ -1,5 +1,6 @@
 #pragma once
 #include "../../runtime/assets/overlay.h"
+#include "reo_opening_clock.h"
 #include "reo_subtitles.h"
 #include <algorithm>
 #include <array>
@@ -18,7 +19,7 @@ namespace reo::scene_subtitles_file2 {
 using GuestFunction = void (*)(uint8_t*, R5900Context*, PS2Runtime*);
 inline constexpr uint32_t gameplayOverlay = 0x58d000, overlayMagic = 0x336f574d, gameplayId = 3;
 inline constexpr uint32_t playbackEvents = 0x60e0a0, mergedEvents = 0x60e370, enqueue = 0x140210;
-inline constexpr uint32_t eventStream = 0x3acbd0, controllerPointer = 0x7a5238, mergedFrame = 0x3ab728;
+inline constexpr uint32_t eventStream = 0x3acbd0, controllerPointer = 0x7a5238;
 inline constexpr uint32_t halfRate = 0x30094c, sceneNumber = 0x30095a;
 inline constexpr uint32_t eventSize = 0x18, letterSize = 24, lineSpacing = 22, maxText = 127;
 inline constexpr std::array<uint32_t, 4> heights{348, 336, 336, 312}; // by number of lines, from the PAL executable
@@ -113,9 +114,11 @@ inline void playback(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
     const uint32_t controller = subtitles::readWord(ram, controllerPointer) & 0x1fffffffu;
     events(ram, ctx, runtime, message_timing::half(ram, controller + 8), true);
 }
-// Several scene files merged into one.
+// The movie that opens a scenario: several scene files merged into one.
 inline void merged(uint8_t* ram, R5900Context* ctx, PS2Runtime* runtime) {
-    events(ram, ctx, runtime, message_timing::half(ram, mergedFrame), ram[halfRate] != 0);
+    const uint32_t event = subtitles::readWord(ram, eventStream);
+    const uint32_t eventFrame = event ? subtitles::readWord(ram, event) >> 16 : UINT32_MAX;
+    events(ram, ctx, runtime, opening_clock::frameFor(ram, eventFrame), ram[halfRate] != 0);
 }
 inline void install(PS2Runtime& runtime) {
     if (!runtime.hasFunction(enqueue)) throw std::runtime_error("Scene subtitle service unavailable");

@@ -53,6 +53,10 @@ message as the pack has it. In English nothing is added to either plan.
   and draws them with the game's message queue, at the PAL heights for one to four lines. The launcher's
   Subtitles switch hides them. This works for asset packs that replace `dmNNN.bin` too; without a
   replacement nothing is drawn.
+- The opening movie of a scenario starts counting subtitle frames before the movie is ready. The times on
+  the disc expect the voices about 40 frames into that count, but here the movie is ready in about 8, so
+  `reo_opening_clock.h` adds the difference to the frame that the subtitles use. Other scenes wait for
+  their movie and need no correction.
 - Executable strings come from the PAL executable (File #1) or `BIN/14.DAT` (File #2). Both editions
   reach them through pointer tables, so `SpanishStrings.cs` pairs runs of US and PAL pointers. Texts
   that fit in their US slot and its alignment padding are replaced there: 88 strings in File #1 and

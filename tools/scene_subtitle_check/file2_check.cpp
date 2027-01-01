@@ -131,7 +131,8 @@ int main() try {
         put(ram, eventStream, stream);
         put(ram, controllerPointer, controller);
         put(ram, controller + 8, uint16_t(entry == playbackEvents ? frame : 0xeeee));
-        put(ram, mergedFrame, uint32_t(entry == mergedEvents ? frame : 0xeeee));
+        put(ram, reo::opening_clock::counter, uint32_t(entry == mergedEvents ? frame : 0xeeee));
+        ram[reo::opening_clock::movieStarted] = 1;
         ram[halfRate] = halved;
         put(ram, sceneNumber, uint16_t(40));
         put(ram, stream + 2, uint16_t(eventFrame));
@@ -156,6 +157,7 @@ int main() try {
         check(expected == ram, "Only the event pointer and unused stack change");
         return next;
     };
+    reo::opening_clock::delay = reo::opening_clock::originalDelay;
     for (uint32_t entry : {playbackEvents, mergedEvents}) {
         tableScene = 40;
         table = texts;
@@ -177,7 +179,8 @@ int main() try {
             yield = false;
             check(run(entry, 0, 200, 200, halved, true) == 0, "The last event ends the stream");
             check(run(entry, 0, 199, 200, halved, false) == stream && queued.empty(), "An event waits for its frame");
-            check((run(entry, 0, 201, 200, halved, false) == stream) != halved, "At half rate two frames share an event");
+            check((run(entry, 0, 201, 200, halved, false) == stream) == (entry == playbackEvents && !halved),
+                  "At half rate two frames share an event, and the opening also shows a late one");
             check(run(entry, 4, 200, 200, halved, false) == stream + eventSize && queued.empty(),
                   "A blank subtitle only advances the stream");
         }
@@ -193,6 +196,12 @@ int main() try {
         check(run(entry, 0, 200, 200, true, false) == stream && queued.empty() && tableScene == 40,
               "Another scene does not reuse the previous texts");
     }
+    reo::opening_clock::delay = 6;
+    table = texts;
+    tableScene = 40;
+    check(run(mergedEvents, 0, 165, 200, true, false) == stream, "An opening subtitle waits for the corrected frame");
+    check(run(mergedEvents, 0, 166, 200, true, false) == stream + eventSize, "The opening makes up for the faster load");
+    check(run(playbackEvents, 0, 166, 200, true, false) == stream, "Other scenes keep their own frame");
     std::printf("PASS %u File #2 scene subtitle checks\n", checks);
     return 0;
 } catch (const std::exception& error) {
