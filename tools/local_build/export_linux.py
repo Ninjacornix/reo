@@ -252,6 +252,17 @@ class Graph:
             return ("{work}/project/" + path.relative_to(self.project).as_posix()).removesuffix("/.")
         raise ValueError("Build references an unexported external path: " + str(path))
 
+    def camera_libraries(self):
+        # The camera links the scenario library and its transitive dependencies.
+        # compile_commands.json also contains unrelated, excluded native targets.
+        output = subprocess.check_output(
+            ["ninja", "-C", str(self.recomp.parent), "-t", "query", "recomp/" + self.executable],
+            text=True)
+        targets = sorted(set(re.findall(r"/lib(reo_native_\w+)\.a$", output, re.MULTILINE)))
+        if "reo_native_gameplay_scenario" not in targets:
+            raise ValueError("Camera build is missing the native scenario library")
+        return targets
+
     def rows(self, target, commands=None):
         marker = "/" + target + ".dir/"
         return [row for row in (commands or self.commands) if marker in "/" + row["output"]]
@@ -306,6 +317,13 @@ def plan_units(graph, tracked, reconstructed, add_source):
             add("authored", source, row)
         else:
             raise ValueError("Authored sources must not share a unity batch: " + str(source))
+    if any(Path(row["file"]).name == "room_camera_adapter.cpp" for row in graph.rows(graph.executable)):
+        for target in graph.camera_libraries():
+            rows = graph.rows(target)
+            if not rows:
+                raise ValueError("Missing compile commands for " + target)
+            for row in rows:
+                add("native", Path(row["file"]).resolve(), row, target)
     for target, archive in (("reo_parallel_backend_native", "backend"),
                             ("reo_parallel_gs_resident_native", "resident")):
         for row in graph.rows(target):
