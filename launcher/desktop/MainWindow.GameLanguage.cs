@@ -15,10 +15,12 @@ public partial class MainWindow {
             !ready ? "Set up the game first."
             : !spanish
                 ? "Spanish is read once from your own PAL disc image. The US game stays the one that runs."
-            : solo ? (settings.Game.Id == "file2" ? "Room text and part of the prompts and menus are"
-                                                  : "Room text, scene subtitles and part of the prompts and menus are") +
-                         " in Spanish. Everything else stays in English."
-                   : "Co-op runs in English. Spanish is used when you play alone.";
+            : solo
+                ? (settings.Game.Id == "file2"
+                       ? "Room text, item descriptions and part of the prompts and menus are"
+                       : "Room text, scene subtitles, items and part of the prompts and menus are") +
+                      " in Spanish. Everything else stays in English."
+                : "Co-op runs in English. Spanish is used when you play alone.";
         PlayLanguage.IsVisible = spanish;
         PlayLanguageSummary.Text = solo ? "Spanish" : "English in co-op";
     }

@@ -12,6 +12,8 @@ internal static class GameLanguageTests {
     internal static void Run(Action<bool, string> check) {
         Tables(check);
         Merging(check);
+        Items(check);
+        ItemPackages(check);
         Fonts(check);
         Strings(check);
         Pointers(check);
@@ -120,6 +122,121 @@ internal static class GameLanguageTests {
         return font;
     }
     static string Sha(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+
+    // Item text is stored inverted, in fixed fields: names, then descriptions.
+    static byte[] ItemFile(int size, params(int At, string Text)[] fields) {
+        var data = Enumerable.Repeat((byte)0, size).ToArray();
+        foreach (var (at, text) in fields)
+            Inverted(Encoding.UTF8.GetBytes(text)).CopyTo(data, at);
+        return data;
+    }
+    static byte[] Inverted(byte[] text) => text.Select(value => (byte)~value).ToArray();
+    static string Field(byte[] data, int at) =>
+        Encoding.Latin1.GetString(Inverted(data.Skip(at).TakeWhile(value => value != 0).ToArray()));
+
+    static void Items(Action<bool, string> check) {
+        // Two items: a 12-byte header, names at 12 and 76, descriptions at 140 and 236.
+        byte[] us =
+            ItemFile(332, (12, "GREEN HERB"), (76, "KNIFE"), (140, "Heals a bit."), (236, "Cuts.")),
+               pal = ItemFile(332, (12, "HIERBA VERDE"), (76, "KNIFE"),
+                              (140, "Te curar\u00E1\nun poco."), (236, "Corta."));
+        us[0] = 0xFD;
+        pal[0] = 0xFC;
+        var merge = ItemTexts.Merge(us, pal);
+        check(Field(merge.Data, 12) == "HIERBA VERDE" &&
+                  Field(merge.Data, 140) == "Te curar\u00C0\nun poco." &&
+                  Field(merge.Data, 236) == "Corta.",
+              "item names and descriptions take the PAL text in the US font's letters");
+        check(merge.Data.Length == us.Length && merge.Data[0] == 0xFD &&
+                  merge.Data[140 + "Te curar\u00C0\nun poco.".Length] == 0,
+              "item data outside the text stays as on the US disc");
+        check(Field(merge.Data, 76) == "KNIFE" && merge is { Translated : 3, Untranslated : 1 },
+              "items that the PAL disc keeps in English count as untranslated");
+        merge = ItemTexts.Merge(us, ItemFile(332, (76, "CUCHILLO")));
+        check(Field(merge.Data, 12) == "GREEN HERB" && Field(merge.Data, 76) == "CUCHILLO" &&
+                  merge is { Translated : 1, Untranslated : 3 },
+              "items missing from the PAL disc keep the US text");
+        merge = ItemTexts.Merge(ItemFile(332, (12, "KEY")),
+                                ItemFile(332, (12, "LLAVE"), (76, "SOBRA")));
+        check(merge.Data[76] == 0 && merge is { Translated : 1, Untranslated : 0 },
+              "empty US items stay empty");
+
+        // Special items use 256-byte records: the name at 4 and the description at 46.
+        merge = ItemTexts.Merge(
+            ItemFile(ItemTexts.SpecialSize, (260, "Cap"), (302, "A cap.")),
+            ItemFile(ItemTexts.SpecialSize, (260, "Gorra"),
+                     (302, "Est\u00E1 en muy buen estado, \naunque\nno huele a rosas.")));
+        check(Field(merge.Data, 260) == "Gorra" &&
+                  Field(merge.Data, 302) ==
+                      "Est\u00C0 en muy buen estado, aunque\nno huele a rosas.",
+              "words that the PAL disc leaves on a line of their own rejoin the line before");
+        merge = ItemTexts.Merge(
+            ItemFile(ItemTexts.SpecialSize, (302, "Tea.")),
+            ItemFile(ItemTexts.SpecialSize,
+                     (302, "con el t\u00E9 para devolver la juventud \na la piel.")));
+        check(Field(merge.Data, 302) == "con el t\u00C1 para devolver la juventud\na la piel.",
+              "lines that would become too wide stay apart");
+        merge =
+            ItemTexts.Merge(us, ItemFile(332, (140, "Una compilaci\u00F3n de informes.\n" +
+                                                        "Habla de esas malditas sanguijuelas.")));
+        check(Field(merge.Data, 140) ==
+                  "Una compilaci\u00C3n de informes. Habla\nde esas malditas sanguijuelas.",
+              "descriptions wider than the inventory box are wrapped again");
+        merge =
+            ItemTexts.Merge(us, ItemFile(332, (140, "Dos l\u00EDneas que ya ocupan casi todo\n" +
+                                                        "el cuadro del inventario, sin espacio.")));
+        check(Field(merge.Data, 140) == "Dos l\u00C2neas que ya ocupan casi todo\n" +
+                                            "el cuadro del inventario, sin espacio.",
+              "descriptions that would need another line keep their own");
+
+        check(Rejects(() => ItemTexts.Merge(us, us[..^ 1]), "item") &&
+                  Rejects(() => ItemTexts.Merge(new byte[100], new byte[100]), "item"),
+              "item files with another layout are rejected");
+    }
+
+    static byte[] Momo(params byte[][] members) {
+        static int Align(int value) => (value + 63) / 64 * 64;
+        int at = Align(8 + 8 * members.Length);
+        var data = new byte[at + members.Sum(member => Align(member.Length))];
+        Encoding.ASCII.GetBytes("MOMO").CopyTo(data, 0);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), members.Length);
+        for (int i = 0; i < members.Length; i++) {
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8 + 8 * i), at);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(12 + 8 * i), members[i].Length);
+            members[i].CopyTo(data, at);
+            at += Align(members[i].Length);
+        }
+        return data;
+    }
+
+    static void ItemPackages(Action<bool, string> check) {
+        byte[] us = ItemFile(168, (8, "KEY"), (72, "A key.")),
+               pal = ItemFile(168, (8, "LLAVE"), (72, "Una llave.")), other = [1, 2, 3];
+        check(ItemTexts.Source("r001.afs/itmsg001e.dat") is { File : "r001.afs/p_s001_s.dat" } &&
+                  ItemTexts.Source("r006.afs/pit_s006.dat")
+                  is { File : "r006.afs/pit_s006_spa.dat" } &&
+                  ItemTexts.Source("r001.afs/r001u.bin") == null &&
+                  ItemTexts.Source("r001.afs/itmsg002e.dat") == null,
+              "item files are paired with their PAL package");
+        var loose = ItemTexts.Merge("r001.afs/itmsg001e.dat", us, Momo(pal, other), []);
+        check(Field(loose.Data, 8) == "LLAVE" && loose is { Translated : 2, Untranslated : 0 },
+              "loose US item files take their text from a PAL package");
+        byte[] package = Momo(us, other, other, other, us);
+        var packed = ItemTexts.Merge("romdata_usa.afs/pit_comn.dat", package,
+                                     Momo(pal, [9, 9, 9], other, other, pal), []);
+        check(packed.Data.SequenceEqual(Momo(loose.Data, other, other, other, loose.Data)),
+              "packaged item text changes in place and the other members stay");
+        check(packed is { Translated : 2, Untranslated : 0 },
+              "copies of the same item text are counted once");
+        check(ItemTexts.Merge("r021.afs/pit_s021.dat", Momo([], other), Momo([], other), [])
+              is { Translated : 0, Untranslated : 0 },
+              "packages without items are left alone");
+        check(ItemTexts.Merge("r006.afs/pit_s006.dat", Momo(us), null, [])
+              is { Translated : 0, Untranslated : 2 },
+              "items stay in English when the PAL package is missing");
+        check(Rejects(() => ItemTexts.Merge("r006.afs/pit_s006.dat", other, Momo(pal), []), "item"),
+              "damaged item packages are rejected");
+    }
 
     static void Fonts(Action<bool, string> check) {
         byte[] font = SyntheticFont(), original = font.ToArray();
@@ -337,11 +454,12 @@ internal static class GameLanguageTests {
         var index = AssetPaks.Index(data, game);
         var layer = AssetPaks.LanguageLayer(language, index, data, []);
         check(layer.Select(file => file.Path).Order().SequenceEqual([
-            "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/2/0", "NETBIO00.DAT/2/1"
+            "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", "NETBIO00.DAT/2/0",
+            "NETBIO00.DAT/2/1"
         ]) && layer.All(file => Path.IsPathFullyQualified(file.File) &&
                                 file.Size == new FileInfo(file.File).Length &&
                                 file.Sha256 == Sha(File.ReadAllBytes(file.File))),
-              game + " launches with the imported tables and fonts");
+              game + " launches with the imported files and fonts");
         check(AssetPaks.LanguageLayer(language, index, data, ["NETBIO00.DAT/1/0"])
                   .All(file => file.Path != "NETBIO00.DAT/1/0"),
               game + " lets an asset pack replace a language file");
@@ -360,17 +478,25 @@ internal static class GameLanguageTests {
         byte[] untouched = TextTables.Write([Slot(4, "No PAL table")]);
         byte[] palRoom = TextTables.Write([Slot(9, "Una puerta más.\n")]),
                palScene = TextTables.Write([Slot(9, "¡Hola!")]);
+        byte[] usItems = ItemFile(168, (8, "KEY"), (72, "A key.")),
+               palItems = Momo(ItemFile(168, (8, "LLAVE"), (72, "Una llave.")));
+        string itemFile = game == "file1" ? "itmsg001e.dat" : "pit_s001.dat",
+               palItemFile = game == "file1" ? "p_s001_s.dat" : "pit_s001_spa.dat";
+        if (game == "file2")
+            usItems = Momo(usItems);
         string data = Path.Combine(home, game + "-data"),
                storage = Path.Combine(home, game + "-home");
         Directory.CreateDirectory(data);
         File.WriteAllBytes(Path.Combine(data, "NETBIO00.DAT"),
                            Afs(("other.bin", [1]),
                                ("r001.afs", Afs(("r001u.bin", usRoom), ("dm001.bin", usScene),
-                                                ("dm002.bin", untouched), ("r001j.bin", [2]))),
+                                                ("dm002.bin", untouched), ("r001j.bin", [2]),
+                                                (itemFile, usItems))),
                                ("romdata_usa.afs", Afs((textFont, SyntheticFont()),
                                                        ("d20go04.bin", SyntheticFont())))));
-        byte[] palArchive = Afs(("r001.afs", Afs(($"r001{suffix}.bin", palRoom), ("r001e.bin", [3]),
-                                                 ($"dm001{suffix}.bin", palScene))));
+        byte[] palArchive =
+            Afs(("r001.afs", Afs(($"r001{suffix}.bin", palRoom), ("r001e.bin", [3]),
+                                 ($"dm001{suffix}.bin", palScene), (palItemFile, palItems))));
         string iso = Path.Combine(home, game + "-pal.iso"),
                hash = Convert.ToHexString(SHA256.HashData(PalElf)).ToLowerInvariant();
         File.WriteAllBytes(iso, Iso(palName, PalElf, palArchive));
@@ -382,7 +508,7 @@ internal static class GameLanguageTests {
                                                    LinesHex = ["ce5665723f"] }]));
 
         var imported = Ensure(iso);
-        check(!imported.Reused && imported is { Tables : 2, Translated : 2, Untranslated : 2 },
+        check(!imported.Reused && imported is { Tables : 3, Translated : 4, Untranslated : 2 },
               game + " imports the tables the PAL disc translates");
         byte[] Cached(string name) =>
             File.ReadAllBytes(Path.Combine(imported.Root, "r001.afs", name));
@@ -392,6 +518,9 @@ internal static class GameLanguageTests {
                   Cached("dm001.bin")
                       .SequenceEqual(TextTables.Write([new(["\u00CFHola!"], Effects(3))])),
               game + " caches tables with the US layout and Spanish text");
+        check(Cached(itemFile).SequenceEqual(
+                  ItemTexts.Merge("r001.afs/" + itemFile, usItems, palItems, []).Data),
+              game + " caches the scenario's items in Spanish");
         check(!File.Exists(Path.Combine(imported.Root, "r001.afs", "dm002.bin")),
               game + " leaves untranslated tables to the US disc");
         check(new[] { textFont, "d20go04.bin" }.All(

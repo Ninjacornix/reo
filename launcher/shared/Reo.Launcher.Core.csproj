@@ -61,6 +61,7 @@
     <Compile Include="../BackgroundVideoTool.cs" Link="Shared/BackgroundVideoTool.cs" />
     <Compile Include="../BackgroundVideos.cs" Link="Shared/BackgroundVideos.cs" />
     <Compile Include="../TextTables.cs" Link="Shared/TextTables.cs" />
+    <Compile Include="../ItemTexts.cs" Link="Shared/ItemTexts.cs" />
     <Compile Include="../GameLanguages.cs" Link="Shared/GameLanguages.cs" />
     <Compile Include="../SpanishFont.cs" Link="Shared/SpanishFont.cs" />
     <Compile Include="../SpanishStrings.cs" Link="Shared/SpanishStrings.cs" />

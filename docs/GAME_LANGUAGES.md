@@ -3,8 +3,9 @@
 The supported US game is always the one that runs. The launcher can read an official translation
 from the player's own PAL disc and keep it in its storage folder. No game text is redistributed.
 
-Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`)
-and part of the prompts and menus stored in the executable. Everything else stays in English.
+Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`),
+inventory and special items, and part of the prompts and menus stored in the executable. Everything
+else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -23,7 +24,7 @@ files without reading the disc.
 
 ## Stored files
 
-`game-languages/<game>/es/` holds the tables, the two text fonts and `language.json`. For each file
+`game-languages/<game>/es/` holds the tables, the item files, the two text fonts and `language.json`. For each file
 the receipt lists the index path in the US archive (the same paths as
 [asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
 holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
@@ -43,6 +44,21 @@ message as the pack has it. In English nothing is added to either plan.
 - PAL text is UTF-8, while the US fonts are Shift-JIS. Accented letters and `¿ ¡ º ª °` become the
   single bytes `C0`-`D4`, which US text never uses, and buttons become their Shift-JIS pairs. The
   launcher draws those glyphs in the matching cells of the US fonts, from each font's own letters.
+- Item names and descriptions are stored inverted (each byte XOR `FF`) in fixed fields, at the same
+  places on both discs. Only those fields change, and a field that the PAL disc leaves empty keeps the
+  US text:
+
+  | Items | File #1 US | File #2 US |
+  |---|---|---|
+  | Common | `itmsge.dat` | `pit_comn.dat`, member 4 |
+  | Of a scenario | `itmsgNNNe.dat` | `pit_sNNN.dat`, member 0 |
+  | Special | `spitem.dat` | `spitem2.dat` and `pit_comn.dat`, member 0 |
+
+  The PAL discs and File #2 US pack them in MOMO files, whose other members stay as they are.
+  The Spanish edition of File #2 keeps the item names in English and translates the descriptions.
+- Item descriptions stay within the widest US lines: 34 characters in the inventory and 37 for special
+  items. The File #1 PAL disc leaves single words of some special items on a line of their own, and they
+  rejoin the previous line. Two descriptions that are too wide for the US boxes are wrapped again.
 - File #2 units follow the PAL edition: `times` and `seconds` use short Spanish forms, and the
   distance in the character log is shown in kilometers. The US game multiplies it by 0.62 to get
   miles; `reo_distance_units.h` removes that step when the label is `km`. Older game builds keep the

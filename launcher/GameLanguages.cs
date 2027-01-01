@@ -24,7 +24,7 @@ public sealed record ImportedLanguage(string Root, int Tables, int Translated, i
 public static class GameLanguages {
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 4; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 5; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
                           string TableSuffix, string[] Fonts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
@@ -92,6 +92,8 @@ public static class GameLanguages {
         }
     }
 
+    static bool IsText(string file) => UsTable.IsMatch(file) || ItemTexts.Source(file) != null;
+
     static ImportedLanguage Imported(string root, Receipt receipt, bool reused) =>
         new(root, receipt.Tables.Count, receipt.Translated, receipt.Untranslated, reused,
             receipt.Tables.Concat(receipt.Fonts)
@@ -113,7 +115,7 @@ public static class GameLanguages {
                       Fonts : not null, Strings.Count : > 0 } ||
                 receipt.Game != game || receipt.ElfSha256 != DiscImport.ExpectedElf(game) ||
                 receipt.DiscElfSha256 != edition.ElfSha256 ||
-                !receipt.Tables.All(table => UsTable.IsMatch(table.File)) ||
+                !receipt.Tables.All(table => IsText(table.File)) ||
                 !receipt.Fonts.Select(font => font.File)
                      .Order()
                      .SequenceEqual(edition.Fonts.Select(font => FontFolder + font).Order()) ||
@@ -140,13 +142,14 @@ public static class GameLanguages {
         Dictionary<string, SourceFile> us, pal, fonts;
         using (var stream = File.OpenRead(Path.Combine(data, Archive))) us = Read(
             stream, 0, stream.Length,
-            name => UsTable.IsMatch(name) || edition.Fonts.Any(font => name == FontFolder + font),
-            cancel);
-        fonts = us.Where(file => !UsTable.IsMatch(file.Key)).ToDictionary();
-        us = us.Where(file => UsTable.IsMatch(file.Key)).ToDictionary();
+            name => IsText(name) || edition.Fonts.Any(font => name == FontFolder + font), cancel);
+        fonts = us.Where(file => !IsText(file.Key)).ToDictionary();
+        us = us.Where(file => IsText(file.Key)).ToDictionary();
         if (fonts.Count != edition.Fonts.Length)
             throw new InvalidDataException("The imported US game is missing its text fonts.");
         var palNames = us.Keys.ToDictionary(name => name, name => {
+            if (ItemTexts.Source(name) is {} items)
+                return items.File;
             var match = UsTable.Match(name);
             return match.Groups["room"].Value + match.Groups["stem"].Value + edition.TableSuffix +
                    ".bin";
@@ -161,16 +164,16 @@ public static class GameLanguages {
             return new(original.Path, name, Hash(original.Data), Hash(data));
         }
         var tables = new List<Replacement>();
+        var counted = new HashSet<string>();
         int translated = 0, untranslated = 0;
         foreach (var (name, original) in us) {
             cancel.ThrowIfCancellationRequested();
-            byte[] spanish = pal.TryGetValue(palNames[name], out var source) ? source.Data : [];
-            var merge = TextTables.Merge(TextTables.Read(original.Data), TextTables.Read(spanish));
-            untranslated += merge.Untranslated;
-            if (merge.Translated == 0)
-                continue;
-            tables.Add(Store(name, original, TextTables.Write(merge.Slots)));
-            translated += merge.Translated;
+            var (spanish, added, missing) = Translate(
+                name, original.Data, pal.GetValueOrDefault(palNames[name])?.Data, counted);
+            translated += added;
+            untranslated += missing;
+            if (!spanish.AsSpan().SequenceEqual(original.Data))
+                tables.Add(Store(name, original, spanish));
         }
         if (tables.Count == 0)
             throw new InvalidDataException("The PAL disc has no Spanish text for this game. " +
@@ -188,6 +191,15 @@ public static class GameLanguages {
         File.WriteAllText(Path.Combine(staging, ReceiptName),
                           JsonSerializer.Serialize(receipt, Json));
         return receipt;
+    }
+
+    // The US file with the PAL disc's text, unchanged when it has none.
+    static ItemMerge Translate(string name, byte[] us, byte[]? pal, HashSet<string> counted) {
+        if (ItemTexts.Source(name) != null)
+            return ItemTexts.Merge(name, us, pal, counted);
+        var merge = TextTables.Merge(TextTables.Read(us), TextTables.Read(pal ?? []));
+        return new(merge.Translated == 0 ? us : TextTables.Write(merge.Slots), merge.Translated,
+                   merge.Untranslated);
     }
 
     // Keyed by "room archive/file name"; Path is the index path that asset replacements use.
