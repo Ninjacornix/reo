@@ -4,8 +4,7 @@ The supported US game is always the one that runs. The launcher can read an offi
 from the player's own PAL disc and keep it in its storage folder. No game text is redistributed.
 
 Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`)
-and part of the prompts and menus stored in the executable. File #2 US does not load scene text, so
-its subtitles do not appear. Everything else stays in English.
+and part of the prompts and menus stored in the executable. Everything else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -48,6 +47,12 @@ message as the pack has it. In English nothing is added to either plan.
   distance in the character log is shown in kilometers. The US game multiplies it by 0.62 to get
   miles; `reo_distance_units.h` removes that step when the label is `km`. Older game builds keep the
   label in miles.
+- The US scene texts are blank, and the File #2 US executable does not even load them: the two routines
+  that show them in the PAL one are empty. The scene files still hold the events, with the same slots and
+  times, so `reo_scene_subtitles_file2.h` fills those routines. It takes the texts from the overlay plan
+  and draws them with the game's message queue, at the PAL heights for one to four lines. The launcher's
+  Subtitles switch hides them. This works for asset packs that replace `dmNNN.bin` too; without a
+  replacement nothing is drawn.
 - Executable strings come from the PAL executable (File #1) or `BIN/14.DAT` (File #2). Both editions
   reach them through pointer tables, so `SpanishStrings.cs` pairs runs of US and PAL pointers. Texts
   that fit in their US slot and its alignment padding are replaced there: 88 strings in File #1 and
