@@ -74,10 +74,16 @@ internal static class ItemTexts {
 
     internal static ItemMerge Merge(byte[] us, byte[] pal) {
         Require(us.Length == pal.Length);
+        int widest = us.Length == SpecialSize ? SpecialLine : InventoryLine;
+        return Merge(us, pal, Fields(us.Length), text => Fit(text, widest));
+    }
+
+    // Only the fields change; the ones that the PAL file leaves empty keep the US text.
+    internal static ItemMerge Merge(byte[] us, byte[] pal, IEnumerable<(int At, int Size)> fields,
+                                    Func<string, string> fit) {
         byte[] data = [..us];
-        int translated = 0, untranslated = 0,
-            widest = us.Length == SpecialSize ? SpecialLine : InventoryLine;
-        foreach (var (at, size) in Fields(us.Length)) {
+        int translated = 0, untranslated = 0;
+        foreach (var (at, size) in fields) {
             byte[] original = Text(us, at, size), source = Text(pal, at, size);
             if (original.Length == 0)
                 continue;
@@ -86,7 +92,7 @@ internal static class ItemTexts {
                 continue;
             }
             byte[] spanish = Encoding.Latin1.GetBytes(
-                Fit(TextTables.Convert(Encoding.Latin1.GetString(source)), widest));
+                fit(TextTables.Convert(Encoding.Latin1.GetString(source))));
             Require(spanish.Length < size);
             data.AsSpan(at, size).Clear();
             Invert(spanish).CopyTo(data, at);

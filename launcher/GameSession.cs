@@ -159,6 +159,8 @@ public sealed class GameSession {
             language = language.WithoutKilometers();
         if (language != null && !HasMarker(image, ExecutableStrings.PointerCapability))
             language = language.WithoutPointers();
+        if (language != null && selectedGame.Id == "file1" && !HasMarker(image, PlaceTexts.LoadMessageCapability))
+            language = language.WithoutLoadMessages();
         string assetPlan = await Task.Run(() => AssetPaks.Prepare(selectedAssetPaks, discRoot, selectedGame.Id, Logs, cancel: cancel, language: language), cancel);
         string stringPlan = Path.Combine(Logs, ExecutableStrings.PlanName);
         if (File.Exists(stringPlan) && !HasMarker(image, ExecutableStrings.RequiredCapability(stringPlan)))

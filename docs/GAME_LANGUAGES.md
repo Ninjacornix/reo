@@ -4,8 +4,9 @@ The supported US game is always the one that runs. The launcher can read an offi
 from the player's own PAL disc and keep it in its storage folder. No game text is redistributed.
 
 Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`),
-inventory and special items, the documents of the FILE screen, and part of the prompts and menus
-stored in the executable. Everything else stays in English.
+inventory and special items, the documents of the FILE screen, the names on the map, the messages
+shown while a scene loads, and part of the prompts and menus stored in the executable. Everything
+else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -24,7 +25,7 @@ files without reading the disc.
 
 ## Stored files
 
-`game-languages/<game>/es/` holds the tables, the item and document files, the two text fonts and `language.json`. For each file
+`game-languages/<game>/es/` holds the tables, the item, document, map and loading message files, the two text fonts and `language.json`. For each file
 the receipt lists the index path in the US archive (the same paths as
 [asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
 holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
@@ -66,6 +67,14 @@ message as the pack has it. In English nothing is added to either plan.
   File #2 that the US disc left in Japanese stay as they are. The game copies each page to a 256-byte
   buffer, so a longer one stops the import; the longest Spanish page has 227 bytes. The Spanish edition of
   File #2 keeps the document titles in English, except in the training.
+- Map names and loading messages are inverted text in fixed fields too, at the same places on both discs.
+  File #1 US keeps them in `mapNNNe.dat` and `dlmsgNNN.dat`; File #2 US, in members 3 and 4 of
+  `pit_sNNN.dat`. Only the text changes: the map pictures stay the US ones. Only the scenario `r006` of
+  File #2 has loading messages.
+- When the local player is the one who triggered the scene, File #1 leaves out the line "Meanwhile..." of a loading
+  message. The US executable compares it with the English text, and the PAL one looks for an `@` before
+  the line. `reo_load_messages.h` follows the PAL rule for texts with that mark. Game builds without
+  `[LOAD-MESSAGES-1]` keep the US loading messages.
 - File #2 units follow the PAL edition: `times` and `seconds` use short Spanish forms, and the
   distance in the character log is shown in kilometers. The US game multiplies it by 0.62 to get
   miles; `reo_distance_units.h` removes that step when the label is `km`. Older game builds keep the

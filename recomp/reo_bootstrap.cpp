@@ -7,6 +7,7 @@
 #endif
 #if defined(REO_GAME_FILE1)
 #include "overrides/reo_opening_clock.h"
+#include "overrides/reo_load_messages.h"
 #include "overrides/reo_mods.h"
 #endif
 #if defined(REO_GAME_FILE2)
@@ -1719,6 +1720,7 @@ int main(int argc, char* argv[]) {
         reo::rumble::install(runtime);
         reo::audio::install(runtime);
         reo::opening_clock::install(runtime);
+        reo::load_messages::install(runtime);
         reo::widescreen::install(runtime);
         reo::subtitles::install(runtime);
     }
