@@ -28,7 +28,7 @@ public sealed record ImportedLanguage(string Root, int Tables, int Translated, i
 public static class GameLanguages {
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 7; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 8; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
                           string TableSuffix, string[] Fonts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
@@ -98,7 +98,8 @@ public static class GameLanguages {
 
     static bool IsText(string file) => UsTable.IsMatch(file) || ItemTexts.Source(file) != null ||
                                        DocumentTexts.Source(file) != null ||
-                                       PlaceTexts.Source(file) != null;
+                                       PlaceTexts.Source(file) != null ||
+                                       RecordTexts.IsRecord(file);
 
     static ImportedLanguage Imported(string root, Receipt receipt, bool reused) =>
         new(root, receipt.Tables.Count, receipt.Translated, receipt.Untranslated, reused,
@@ -155,7 +156,7 @@ public static class GameLanguages {
             throw new InvalidDataException("The imported US game is missing its text fonts.");
         var palNames = us.Keys.ToDictionary(name => name, name => {
             if ((ItemTexts.Source(name)?.File ?? DocumentTexts.Source(name)?.File ??
-                 PlaceTexts.Source(name)) is {} package)
+                 PlaceTexts.Source(name) ?? RecordTexts.Source(game, name)) is {} package)
                 return package;
             var match = UsTable.Match(name);
             return match.Groups["room"].Value + match.Groups["stem"].Value + edition.TableSuffix +
@@ -216,6 +217,8 @@ public static class GameLanguages {
             Add(DocumentTexts.Merge(name, file.Data, pal));
         if (PlaceTexts.Source(name) != null)
             Add(PlaceTexts.Merge(name, file.Data, pal));
+        if (RecordTexts.IsRecord(name))
+            Add(RecordTexts.Merge(name, file.Data, pal));
         return file;
     }
 

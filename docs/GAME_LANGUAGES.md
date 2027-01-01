@@ -5,8 +5,9 @@ from the player's own PAL disc and keep it in its storage folder. No game text i
 
 Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`),
 inventory and special items, the documents of the FILE screen, the names on the map, the messages
-shown while a scene loads, and part of the prompts and menus stored in the executable. Everything
-else stays in English.
+shown while a scene loads, the events of each scenario, the notices of unlocked extras, the File #2
+collection, and part of the prompts and menus stored in the executable. Everything else stays in
+English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -25,7 +26,7 @@ files without reading the disc.
 
 ## Stored files
 
-`game-languages/<game>/es/` holds the tables, the item, document, map and loading message files, the two text fonts and `language.json`. For each file
+`game-languages/<game>/es/` holds the tables, the item, document, map, loading message, event, notice and collection files, the two text fonts and `language.json`. For each file
 the receipt lists the index path in the US archive (the same paths as
 [asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
 holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
@@ -75,6 +76,17 @@ message as the pack has it. In English nothing is added to either plan.
   message. The US executable compares it with the English text, and the PAL one looks for an `@` before
   the line. `reo_load_messages.h` follows the PAL rule for texts with that mark. Game builds without
   `[LOAD-MESSAGES-1]` keep the US loading messages.
+- The events of each scenario, the notices of unlocked extras and the File #2 collection are inverted text
+  in fixed fields as well, at the same places on both discs. Only the text changes:
+
+  | Text | US file | PAL File #1 | PAL File #2 | Shown in |
+  |---|---|---|---|---|
+  | Events | `evelist.dat` | `evlist_s.dat` | `evelist_spa.dat` | Results, character log and, in File #1, the scenario information |
+  | Notices | `newfact.dat` | `nwfact_s.dat` | `newfact_spa.dat` | After the results |
+  | Collection | `gallery.dat` | none | `gallery_spa.dat` | The Collection menu |
+
+  The PAL edition of File #2 keeps the scenario names, the movie titles and the names of the creatures in
+  English. The File #1 notices use the Spanish scenario names, while the menus show the US ones.
 - File #2 units follow the PAL edition: `times` and `seconds` use short Spanish forms, and the
   distance in the character log is shown in kilometers. The US game multiplies it by 0.62 to get
   miles; `reo_distance_units.h` removes that step when the label is `km`. Older game builds keep the
