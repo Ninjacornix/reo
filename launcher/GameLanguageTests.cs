@@ -14,6 +14,7 @@ internal static class GameLanguageTests {
         Merging(check);
         Fonts(check);
         Strings(check);
+        Pointers(check);
         Selection(check);
         string home =
             Path.Combine(Path.GetTempPath(), "reo-languages-" + Guid.NewGuid().ToString("N"));
@@ -223,8 +224,90 @@ internal static class GameLanguageTests {
         check(ExecutableStrings.WithLanguage([], null).Count == 0,
               "English adds no executable strings");
     }
+    // Texts that do not fit in their US slot, and messages with another number of lines.
+    static void Pointers(Action<bool, string> check) {
+        const uint usBase = 0xFFE00, palBase = 0x800000;
+        byte[] us = new byte[0x400], pal = new byte[0x200];
+        void Word(byte[] data, int at, uint value) =>
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at), value);
+        void Text(byte[] data, int at, string text) {
+            data.AsSpan(at, 32).Clear();
+            Encoding.UTF8.GetBytes(text).CopyTo(data, at);
+        }
+        // US: pointers at 0x200, a message list at 0x220, texts from 0x300.
+        Word(us, 0x200, usBase + 0x300);
+        Word(us, 0x204, usBase + 0x320);
+        Word(us, 0x208, usBase + 0x220);
+        Word(us, 0x220, usBase + 0x340);
+        Word(us, 0x224, usBase + 0x360);
+        Text(us, 0x300, "RELOAD");
+        Text(us, 0x320, "USE");
+        Text(us, 0x340, "Loading slot %s.");
+        Text(us, 0x360, "Do not remove it.");
+        // PAL: the same pointers at 0, the list at 0x20, the shared warning at 0x40.
+        Word(pal, 0, palBase + 0x80);
+        Word(pal, 4, palBase + 0xA0);
+        Word(pal, 8, palBase + 0x20);
+        Word(pal, 0x20, palBase + 0xC0);
+        Word(pal, 0x24, palBase + 0xE0);
+        Word(pal, 0x40, palBase + 0x100);
+        Word(pal, 0x44, palBase + 0x120);
+        Text(pal, 0x80, "RECARGAR");
+        Text(pal, 0xA0, "USAR");
+        Text(pal, 0xC0, "Carga autom\u00E1tica");
+        Text(pal, 0xE0, "de la ranura %s.%t");
+        Text(pal, 0x100, "No la extraigas");
+        Text(pal, 0x120, "ni el mando.");
+        List<ExecutableTextPointer> Move(int warning,
+                                         params ExecutableStringReplacement[] strings) =>
+            SpanishStrings.Move(us, usBase, pal, palBase, [new(0x200, 0, 2)], [new(0x208, 8, 1)],
+                                warning, strings);
+        string Lines(ExecutableTextPointer value) => string.Join(
+            "|",
+            value.LinesHex.Select(hex => Encoding.Latin1.GetString(Convert.FromHexString(hex))));
+
+        var pointers = Move(0x40);
+        check(pointers.Count == 3 && Lines(pointers[0]) == "RECARGAR" && !pointers[0].Message &&
+                  pointers[0].Address == "0x00100000" && pointers[0].Target == "0x00100100",
+              "Texts longer than their US slot move to a new address");
+        check(pointers[2].Message &&
+                  Lines(pointers[2]) ==
+                      "Carga autom\u00C0tica|de la ranura %s.|" + "No la extraigas|ni el mando.",
+              "Messages take every Spanish line and the warning their code stands for");
+        check(Move(0x40, new ExecutableStringReplacement { Address = "0x00100120",
+                                                           BytesHex = "55534152" })
+                      .Count == 2,
+              "Texts already replaced in place do not move");
+        var worded = SpanishStrings.Move(us, usBase, pal, palBase, [new(0x200, 0, 1, ": ")], [], 0,
+                                         [], [new(0x204, "M\u00DASICA")]);
+        check(Lines(worded[0]) == ": RECARGAR" && Lines(worded[1]) == "M\u00CBSICA",
+              "Labels that the PAL edition words differently keep their place in the US menu");
+        check(Rejects(() => Move(0), "codes"), "Messages must keep the codes the US game knows");
+        ExecutableStrings.ValidatePointers(pointers);
+        check(Rejects(() => ExecutableStrings.ValidatePointers([pointers[0], pointers[0]]),
+                      "Duplicate"),
+              "A text pointer is listed once");
+        check(Language([]) with { Pointers = pointers } is var language &&
+                  language.WithoutPointers().Pointers.Count == 0,
+              "Builds that cannot move texts get none");
+
+        string elf = Path.GetTempFileName();
+        try {
+            File.WriteAllBytes(elf, us);
+            int Kept(string address) =>
+                ExecutableStrings
+                    .Unowned(pointers,
+                             [new() { Id = "test.pack", Strings = [new() { Address = address }] }],
+                             elf)
+                    .Count;
+            check(Kept("0x00100100") == 2 && Kept("0x00100160") == 2 && Kept("0x001001F0") == 3,
+                  "An asset pack keeps its text, alone or as a line of a message");
+        } finally {
+            File.Delete(elf);
+        }
+    }
     static ImportedLanguage
-    Language(List<ExecutableStringReplacement> strings) => new("", 0, 0, 0, true, [], strings);
+    Language(List<ExecutableStringReplacement> strings) => new("", 0, 0, 0, true, [], strings, []);
 
     static void Selection(Action<bool, string> check) {
         var settings = new Settings { CoopMode = "offline" };
@@ -293,8 +376,10 @@ internal static class GameLanguageTests {
         File.WriteAllBytes(iso, Iso(palName, PalElf, palArchive));
         ImportedLanguage Ensure(string? source, string? expected = null, string? folder = null) =>
             GameLanguages.Ensure(data, game, source, folder ?? storage, expected ?? hash,
-                                 _ => [new() { Address = "0x00250F30", MaxBytes = 8,
-                                               BaseSha256 = hash, BytesHex = "ce4c6f3f" }]);
+                                 _ => new([new() { Address = "0x00250F30", MaxBytes = 8,
+                                                   BaseSha256 = hash, BytesHex = "ce4c6f3f" }],
+                                          [new() { Address = "0x002354F0", Target = "0x002506A0",
+                                                   LinesHex = ["ce5665723f"] }]));
 
         var imported = Ensure(iso);
         check(!imported.Reused && imported is { Tables : 2, Translated : 2, Untranslated : 2 },
@@ -321,6 +406,8 @@ internal static class GameLanguageTests {
         check(imported.Strings.Single().BytesHex == "ce4c6f3f" &&
                   Ensure(null).Strings.Single().BytesHex == "ce4c6f3f",
               game + " keeps the executable strings with the cache");
+        check(Ensure(null).Pointers.Single() is { Message : false, LinesHex : ["ce5665723f"] },
+              game + " keeps the texts that do not fit with the cache");
 
         File.Delete(iso);
         check(Ensure(iso).Reused && Ensure(null).Reused,

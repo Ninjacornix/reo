@@ -338,7 +338,7 @@ public static class AssetPaks {
         var index = Index(data, game, Path.Combine(Path.GetDirectoryName(data)!, "assets.json"), cancel);
         string elf = Path.Combine(data, game == "file1" ? "SLUS_207.65" : "SLUS_209.84");
         Require(HashRange(elf, 0, new FileInfo(elf).Length) == Expected(game), "Asset pack executable identity mismatch.");
-        ExecutableStrings.Prepare(ExecutableStrings.WithLanguage(packs.Select(p => p.Manifest!).ToList(), language), elf, game, session, cancel);
+        ExecutableStrings.Prepare(ExecutableStrings.WithLanguage(packs.Select(p => p.Manifest!).ToList(), language), elf, game, session, cancel, language?.Pointers);
         var prepared = new List<PreparedAsset>(); var owners = new Dictionary<string, string>();
         foreach (var installed in packs.OrderBy(p => p.Manifest!.Id, StringComparer.Ordinal)) {
             cancel.ThrowIfCancellationRequested();

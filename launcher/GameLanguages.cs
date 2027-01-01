@@ -7,11 +7,15 @@ namespace Outbreak.Launcher;
 
 public sealed record ImportedLanguage(string Root, int Tables, int Translated, int Untranslated,
                                       bool Reused, IReadOnlyList<PreparedAsset> Files,
-                                      IReadOnlyList<ExecutableStringReplacement> Strings) {
+                                      IReadOnlyList<ExecutableStringReplacement> Strings,
+                                      IReadOnlyList<ExecutableTextPointer> Pointers) {
+    // Builds that cannot move texts only replace the ones that fit.
+    internal ImportedLanguage WithoutPointers() => this with { Pointers = [] };
     // Builds without the kilometer conversion keep the US label, which matches their number.
     internal ImportedLanguage WithoutKilometers() => this with {
-        Strings = Strings.Where(s => ExecutableStrings.Address(s.Address) != SpanishStrings.Distance)
-                      .ToList()
+        Strings =
+            Strings.Where(s => ExecutableStrings.Address(s.Address) != SpanishStrings.Distance)
+                .ToList()
     };
 }
 
@@ -20,14 +24,15 @@ public sealed record ImportedLanguage(string Root, int Tables, int Translated, i
 public static class GameLanguages {
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 3; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 4; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
                           string TableSuffix, string[] Fonts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
     sealed record Receipt(int Format, string Language, string Game, string ElfSha256,
                           string DiscElfSha256, int Translated, int Untranslated,
                           List<Replacement> Tables, List<Replacement> Fonts,
-                          List<ExecutableStringReplacement> Strings);
+                          List<ExecutableStringReplacement> Strings,
+                          List<ExecutableTextPointer> Pointers);
     sealed record SourceFile(string Path, byte[] Data);
     static readonly JsonSerializerOptions Json =
         new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
@@ -47,8 +52,8 @@ public static class GameLanguages {
     };
     public static string GameFolder(string game, string? home = null) =>
         Path.Combine(home ?? Settings.Home, "game-languages", GameDefinition.Find(game).Id);
-    static string Hash(byte[] data) =>
-        Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+    static string
+        Hash(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
     // The language already imported for a game, or null when it is missing or damaged.
     public static ImportedLanguage? Find(string game, string? home = null) =>
@@ -58,8 +63,7 @@ public static class GameLanguages {
     // expectedDiscElf and readStrings let tests use synthetic discs.
     public static ImportedLanguage Ensure(string data, string game, string? iso,
                                           string? home = null, string? expectedDiscElf = null,
-                                          Func<DiscImage, List<ExecutableStringReplacement>>?
-                                              readStrings = null,
+                                          Func<DiscImage, ExecutableTexts>? readStrings = null,
                                           CancellationToken cancel = default) {
         var edition = PalEdition(game);
         if (expectedDiscElf != null)
@@ -98,7 +102,7 @@ public static class GameLanguages {
                                              "language-" + receipt.Language);
                 })
                 .ToList(),
-            receipt.Strings);
+            receipt.Strings, receipt.Pointers);
 
     static ImportedLanguage? Reuse(string root, string game, Edition edition) {
         try {
@@ -118,6 +122,7 @@ public static class GameLanguages {
                                   file.Sha256))
                 return null;
             ExecutableStrings.ValidateManifest(receipt.Strings);
+            ExecutableStrings.ValidatePointers(receipt.Pointers);
             return Imported(root, receipt, true);
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or
                                             JsonException or ArgumentNullException) {
@@ -126,19 +131,17 @@ public static class GameLanguages {
     }
 
     static Receipt Extract(string data, string game, string iso, Edition edition, string staging,
-                           Func<DiscImage, List<ExecutableStringReplacement>> readStrings,
-                           CancellationToken cancel) {
+                           Func<DiscImage, ExecutableTexts> readStrings, CancellationToken cancel) {
         using var disc = new DiscImage(iso);
         DiscValidation.Check(disc, edition.Disc, edition.ElfSha256, cancel, edition.Required);
         var entry = disc.Entries.SingleOrDefault(e => !e.Directory && e.Name == Archive) ??
                     throw new InvalidDataException("The PAL disc is incomplete: " + Archive +
                                                    " is missing. " + edition.Required);
         Dictionary<string, SourceFile> us, pal, fonts;
-        using (var stream = File.OpenRead(Path.Combine(data, Archive)))
-            us = Read(stream, 0, stream.Length,
-                      name => UsTable.IsMatch(name) ||
-                              edition.Fonts.Any(font => name == FontFolder + font),
-                      cancel);
+        using (var stream = File.OpenRead(Path.Combine(data, Archive))) us = Read(
+            stream, 0, stream.Length,
+            name => UsTable.IsMatch(name) || edition.Fonts.Any(font => name == FontFolder + font),
+            cancel);
         fonts = us.Where(file => !UsTable.IsMatch(file.Key)).ToDictionary();
         us = us.Where(file => UsTable.IsMatch(file.Key)).ToDictionary();
         if (fonts.Count != edition.Fonts.Length)
@@ -149,8 +152,8 @@ public static class GameLanguages {
                    ".bin";
         });
         var wanted = palNames.Values.ToHashSet();
-        using (var stream = File.OpenRead(iso))
-            pal = Read(stream, entry.Offset, entry.Length, wanted.Contains, cancel);
+        using (var stream = File.OpenRead(iso)) pal =
+            Read(stream, entry.Offset, entry.Length, wanted.Contains, cancel);
         Replacement Store(string name, SourceFile original, byte[] data) {
             string output = Path.Combine(staging, name);
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -172,6 +175,7 @@ public static class GameLanguages {
         if (tables.Count == 0)
             throw new InvalidDataException("The PAL disc has no Spanish text for this game. " +
                                            edition.Required);
+        var texts = readStrings(disc);
         var receipt = new Receipt(
             ReceiptFormat, Language, game, DiscImport.ExpectedElf(game), edition.ElfSha256,
             translated, untranslated, tables,
@@ -180,7 +184,7 @@ public static class GameLanguages {
                             Store(font.Key, font.Value,
                                   SpanishFont.Draw(font.Key[FontFolder.Length..], font.Value.Data)))
                 .ToList(),
-            readStrings(disc));
+            texts.Strings, texts.Pointers);
         File.WriteAllText(Path.Combine(staging, ReceiptName),
                           JsonSerializer.Serialize(receipt, Json));
         return receipt;
@@ -211,10 +215,14 @@ public sealed partial class Settings {
     public string GameLanguageFile1 { get; set; } = "en";
     public string GameLanguageFile2 { get; set; } = "en";
     // The player's choice. Co-op always plays in English for now.
-    public string GameLanguage(string? game = null) =>
-        ((game ?? Game.Id) == "file2" ? GameLanguageFile2 : GameLanguageFile1) == "es" ? "es" : "en";
-    public string PlayedGameLanguage(string? game = null) =>
-        ResolvedCoopMode == "offline" ? GameLanguage(game) : "en";
+    public string GameLanguage(string? game = null) => ((game ?? Game.Id) == "file2"
+                                                            ? GameLanguageFile2
+                                                            : GameLanguageFile1) == "es"
+                                                           ? "es"
+                                                           : "en";
+    public string PlayedGameLanguage(string? game = null) => ResolvedCoopMode == "offline"
+                                                                 ? GameLanguage(game)
+                                                                 : "en";
     public void SetGameLanguage(string language, string? game = null) {
         if ((game ?? Game.Id) == "file2")
             GameLanguageFile2 = language;

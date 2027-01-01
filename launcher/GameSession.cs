@@ -157,6 +157,8 @@ public sealed class GameSession {
             throw new IOException("The imported Spanish text is missing or damaged. In Game files, set the game language to English and then to Spanish again.");
         if (language != null && !HasMarker(image, SpanishStrings.KilometersCapability))
             language = language.WithoutKilometers();
+        if (language != null && !HasMarker(image, ExecutableStrings.PointerCapability))
+            language = language.WithoutPointers();
         string assetPlan = await Task.Run(() => AssetPaks.Prepare(selectedAssetPaks, discRoot, selectedGame.Id, Logs, cancel: cancel, language: language), cancel);
         string stringPlan = Path.Combine(Logs, ExecutableStrings.PlanName);
         if (File.Exists(stringPlan) && !HasMarker(image, ExecutableStrings.RequiredCapability(stringPlan)))

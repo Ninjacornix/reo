@@ -27,14 +27,15 @@ files without reading the disc.
 `game-languages/<game>/es/` holds the tables, the two text fonts and `language.json`. For each file
 the receipt lists the index path in the US archive (the same paths as
 [asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
-holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes. "Remove
-game" deletes the folder.
+holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
+moved texts the pointer, its US value and the Spanish lines. "Remove game" deletes the folder.
 
 ## Launch
 
 The files join the asset overlay plan that asset packs use, so the game build is the same. If an
 enabled asset pack replaces the same file, the pack wins. The executable strings join the string
-plan of asset packs under the same rule. In English nothing is added to either plan.
+plan of asset packs under the same rule: a pack that replaces a line of a message keeps the whole
+message as the pack has it. In English nothing is added to either plan.
 
 ## Conversion
 
@@ -48,12 +49,21 @@ plan of asset packs under the same rule. In English nothing is added to either p
   miles; `reo_distance_units.h` removes that step when the label is `km`. Older game builds keep the
   label in miles.
 - Executable strings come from the PAL executable (File #1) or `BIN/14.DAT` (File #2). Both editions
-  reach them through pointer tables, so `SpanishStrings.cs` pairs runs of US and PAL pointers. The
-  replacement happens inside each US slot and its alignment padding: 88 strings in File #1 and 224
-  in File #2. These stay in English:
-  - texts longer than their slot, such as `RELOAD` and `CHECK` in File #2;
-  - messages where some line does not fit or is shared with another message that needs a different
-    translation, which covers most memory card messages;
+  reach them through pointer tables, so `SpanishStrings.cs` pairs runs of US and PAL pointers. Texts
+  that fit in their US slot and its alignment padding are replaced there: 88 strings in File #1 and
+  224 in File #2.
+- The other texts are moved. The pointer in the US table gets a new text, so the same US string can
+  have a different translation in each message: 6 pointers in File #1 and 108 in File #2. Memory card
+  messages are moved as whole line lists, because the Spanish ones can have more lines: 51 in
+  File #1 and 67 in File #2. Game builds without `[EXECUTABLE-STRINGS-3]` only get the texts that fit.
+- The US menus of File #2 leave less room than the PAL ones, so the volume labels and the button names
+  of the controller screen use shorter wording.
+- These texts stay in English:
+  - names, scenario titles and everything else that the PAL edition also keeps in English;
+  - hard disk messages, which the PAL discs do not have;
+  - floor numbers, which match the signs and maps drawn in the US textures;
   - statistics headings in File #2, whose `<...>` text counts as a formatting tag;
-  - text the US game assembles in another way, such as the File #2 event log;
-  - hard disk messages, which the PAL discs do not have.
+  - text the US game assembles in another way: the File #2 event log, the help of the File #2 network
+    settings and the item requests of other characters in File #1;
+  - two File #2 messages whose PAL version uses other codes: saving the network file and "There is no
+    scenario save data present".
