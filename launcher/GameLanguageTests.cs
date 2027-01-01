@@ -14,6 +14,8 @@ internal static class GameLanguageTests {
         Merging(check);
         Items(check);
         ItemPackages(check);
+        Documents(check);
+        DocumentPackages(check);
         Fonts(check);
         Strings(check);
         Pointers(check);
@@ -198,6 +200,7 @@ internal static class GameLanguageTests {
         static int Align(int value) => (value + 63) / 64 * 64;
         int at = Align(8 + 8 * members.Length);
         var data = new byte[at + members.Sum(member => Align(member.Length))];
+        data.AsSpan(at).Fill(0xFF);
         Encoding.ASCII.GetBytes("MOMO").CopyTo(data, 0);
         BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), members.Length);
         for (int i = 0; i < members.Length; i++) {
@@ -236,6 +239,114 @@ internal static class GameLanguageTests {
               "items stay in English when the PAL package is missing");
         check(Rejects(() => ItemTexts.Merge("r006.afs/pit_s006.dat", other, Momo(pal), []), "item"),
               "damaged item packages are rejected");
+    }
+
+    // The first text of a document is its title and the others are its pages.
+    static byte[] DocumentFile(params(ushort Kind, string[] Texts)[] documents) {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(documents.Length);
+        foreach (var (kind, texts) in documents) {
+            byte[][] raw = texts.Select(text => Inverted(Encoding.UTF8.GetBytes(text))).ToArray();
+            int at = (int)stream.Length + 8 + 4 * raw.Length, size = raw.Sum(text => text.Length);
+            writer.Write(at + (size + 3) / 4 * 4);
+            writer.Write((ushort)(raw.Length - 1));
+            writer.Write(kind);
+            foreach (byte[] text in raw) {
+                writer.Write(at);
+                at += text.Length;
+            }
+            foreach (byte[] text in raw)
+                writer.Write(text);
+            writer.Write(new byte[(4 - size % 4) % 4]);
+        }
+        writer.Write(0xFFFFFFFF);
+        writer.Write(new byte[(16 - stream.Length % 16) % 16]);
+        return stream.ToArray();
+    }
+    static string[] Texts(byte[] data,
+                          int document) => DocumentTexts.Read(data)[document].Texts.ToArray();
+
+    static void Documents(Action<bool, string> check) {
+        // One document of kind 3, "Hi" with the page "Go\n", laid out by hand.
+        byte[] single = [
+            1,  0, 0, 0, 28,   0,    0,    0,    1,    0, 3, 0, 20,   0,    0,    0,
+            22, 0, 0, 0, 0xB7, 0x96, 0xB8, 0x90, 0xF5, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF
+        ];
+        check(DocumentTexts.Read(single).Single() is { Kind : 3, Texts : ["Hi", "Go\n"] } &&
+                  DocumentTexts.Write(DocumentTexts.Read(single)).SequenceEqual(single),
+              "documents expose their title and pages and are written back byte for byte");
+
+        byte[] us = DocumentFile((4, ["NEWS", "One.\n", "Two.\n"]), (0, ["Memo", "Page.\n"]),
+                                 (1, ["CODES", "123\n"])),
+               pal = DocumentFile(
+                   (4, ["PERI\u00D3DICO", "Uno, m\u00E1s largo.\n", "Dos.\n", "Tres.\n"]),
+                   (0, ["Memo", "P\u00E1gina.\n"]), (1, ["CODES", "123\n"]));
+        var merge = DocumentTexts.Merge(us, pal);
+        check(Texts(merge.Data, 0).SequenceEqual([
+            "PERI\u00CADICO", "Uno, m\u00C0s largo.\n", "Dos.\n", "Tres.\n"
+        ]) && Texts(merge.Data, 1).SequenceEqual(["Memo", "P\u00C0gina.\n"]),
+              "documents take the PAL title and pages, even when there are more pages");
+        check(DocumentTexts.Read(merge.Data).Select(document => (int)document.Kind).SequenceEqual([
+            4, 0, 1
+        ]) && merge is { Translated : 2, Untranslated : 1 },
+              "documents that are the same on both discs count as untranslated");
+
+        byte[] japanese = DocumentFile((0, ["\u30C0\u30DF\u30FC", "\u30C0\u30DF\u30FC"]),
+                                       (0, ["Memo", "Page.\n"]), (2, ["Extra", "More.\n"]),
+                                       (2, ["\u30DE\u30CB\u30E5", "A"]));
+        merge = DocumentTexts.Merge(
+            japanese, DocumentFile((0, ["damey", "damey"]), (0, ["Nota", "P\u00E1gina.\n"])));
+        check(DocumentTexts.Read(merge.Data).Count == 4 &&
+                  Texts(merge.Data, 0).SequenceEqual(Texts(japanese, 0)) &&
+                  Texts(merge.Data, 1)[0] == "Nota" &&
+                  Texts(merge.Data, 2).SequenceEqual(["Extra", "More.\n"]) &&
+                  Texts(merge.Data, 3).SequenceEqual(Texts(japanese, 3)),
+              "documents that only the US disc has stay, and so do its Japanese leftovers");
+        check(merge is { Translated : 1, Untranslated : 1 },
+              "leftover Japanese documents are not counted");
+
+        string longest = new('x', 255);
+        check(Texts(DocumentTexts.Merge(us, DocumentFile((4, ["A", longest]))).Data, 0)[1] ==
+                      longest &&
+                  Rejects(() => DocumentTexts.Merge(us, DocumentFile((4, ["A", longest + "x"]))),
+                          "256"),
+              "pages that do not fit in the game's buffer are rejected");
+        byte[] damaged = single.ToArray();
+        damaged[12] = 24;
+        check(Rejects(() => DocumentTexts.Read(damaged), "document") &&
+                  Rejects(() => DocumentTexts.Read(single[..20]), "document") &&
+                  Rejects(() => DocumentTexts.Read([1]), "document"),
+              "damaged documents are rejected");
+    }
+
+    static void DocumentPackages(Action<bool, string> check) {
+        byte[] us = DocumentFile((0, ["Memo", "Page.\n"])),
+               pal = DocumentFile((0, ["Nota", new string('a', 120) + "\n"])), other = [1, 2, 3];
+        check(DocumentTexts.Source("r001.afs/file001e.dat") is { File : "r001.afs/p_s001_s.dat" } &&
+                  DocumentTexts.Source("r006.afs/pit_s006.dat")
+                  is { File : "r006.afs/pit_s006_spa.dat" } &&
+                  DocumentTexts.Source("r001.afs/file002e.dat") == null &&
+                  DocumentTexts.Source("r001.afs/itmsg001e.dat") == null,
+              "document files are paired with their PAL package");
+        byte[] spanish = DocumentTexts.Merge(us, pal).Data;
+        var loose = DocumentTexts.Merge("r001.afs/file001e.dat", us, Momo(other, pal));
+        check(loose.Data.SequenceEqual(spanish) && loose is { Translated : 1, Untranslated : 0 },
+              "loose US document files take their text from a PAL package");
+        var packed = DocumentTexts.Merge("r006.afs/pit_s006.dat", Momo(other, us, other, [], other),
+                                         Momo([9], pal, [9], [], [9]));
+        check(spanish.Length > 64 + us.Length &&
+                  packed.Data.SequenceEqual(Momo(other, spanish, other, [], other)),
+              "packages grow with their documents and the other members move unchanged");
+        byte[] empty = Momo(other, [], other);
+        check(DocumentTexts.Merge("r021.afs/pit_s021.dat", empty, empty).Data.SequenceEqual(empty),
+              "packages without documents are left alone");
+        check(DocumentTexts.Merge("r001.afs/file001e.dat", us, null)
+              is { Translated : 0, Untranslated : 1 },
+              "documents stay in English when the PAL package is missing");
+        check(Rejects(() => DocumentTexts.Merge("r006.afs/pit_s006.dat", other, Momo(other, pal)),
+                      "package"),
+              "damaged document packages are rejected");
     }
 
     static void Fonts(Action<bool, string> check) {
@@ -453,9 +564,10 @@ internal static class GameLanguageTests {
             File.WriteAllBytes(Path.Combine(data, name), Afs(("other.bin", [1])));
         var index = AssetPaks.Index(data, game);
         var layer = AssetPaks.LanguageLayer(language, index, data, []);
+        string[] documents = game == "file1" ? ["NETBIO00.DAT/1/5"] : [];
         check(layer.Select(file => file.Path).Order().SequenceEqual([
-            "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", "NETBIO00.DAT/2/0",
-            "NETBIO00.DAT/2/1"
+            "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", ..documents,
+            "NETBIO00.DAT/2/0", "NETBIO00.DAT/2/1"
         ]) && layer.All(file => Path.IsPathFullyQualified(file.File) &&
                                 file.Size == new FileInfo(file.File).Length &&
                                 file.Sha256 == Sha(File.ReadAllBytes(file.File))),
@@ -479,24 +591,29 @@ internal static class GameLanguageTests {
         byte[] palRoom = TextTables.Write([Slot(9, "Una puerta más.\n")]),
                palScene = TextTables.Write([Slot(9, "¡Hola!")]);
         byte[] usItems = ItemFile(168, (8, "KEY"), (72, "A key.")),
-               palItems = Momo(ItemFile(168, (8, "LLAVE"), (72, "Una llave.")));
+               palItems = ItemFile(168, (8, "LLAVE"), (72, "Una llave."));
+        byte[] usFiles = DocumentFile((0, ["Memo", "A page.\n"])),
+               palFiles = DocumentFile((0, ["Nota", "Una p\u00E1gina.\n"])),
+               palPackage = Momo(palItems, palFiles);
         string itemFile = game == "file1" ? "itmsg001e.dat" : "pit_s001.dat",
                palItemFile = game == "file1" ? "p_s001_s.dat" : "pit_s001_spa.dat";
         if (game == "file2")
-            usItems = Momo(usItems);
+            usItems = Momo(usItems, usFiles);
         string data = Path.Combine(home, game + "-data"),
                storage = Path.Combine(home, game + "-home");
         Directory.CreateDirectory(data);
+        (string, byte[])[] room = [("r001u.bin", usRoom), ("dm001.bin", usScene),
+                                   ("dm002.bin", untouched), ("r001j.bin", [2]),
+                                   (itemFile, usItems)];
+        if (game == "file1")
+            room = [..room, ("file001e.dat", usFiles)];
         File.WriteAllBytes(Path.Combine(data, "NETBIO00.DAT"),
-                           Afs(("other.bin", [1]),
-                               ("r001.afs", Afs(("r001u.bin", usRoom), ("dm001.bin", usScene),
-                                                ("dm002.bin", untouched), ("r001j.bin", [2]),
-                                                (itemFile, usItems))),
+                           Afs(("other.bin", [1]), ("r001.afs", Afs(room)),
                                ("romdata_usa.afs", Afs((textFont, SyntheticFont()),
                                                        ("d20go04.bin", SyntheticFont())))));
         byte[] palArchive =
             Afs(("r001.afs", Afs(($"r001{suffix}.bin", palRoom), ("r001e.bin", [3]),
-                                 ($"dm001{suffix}.bin", palScene), (palItemFile, palItems))));
+                                 ($"dm001{suffix}.bin", palScene), (palItemFile, palPackage))));
         string iso = Path.Combine(home, game + "-pal.iso"),
                hash = Convert.ToHexString(SHA256.HashData(PalElf)).ToLowerInvariant();
         File.WriteAllBytes(iso, Iso(palName, PalElf, palArchive));
@@ -508,7 +625,8 @@ internal static class GameLanguageTests {
                                                    LinesHex = ["ce5665723f"] }]));
 
         var imported = Ensure(iso);
-        check(!imported.Reused && imported is { Tables : 3, Translated : 4, Untranslated : 2 },
+        check(!imported.Reused && imported is { Translated : 5, Untranslated : 2 } &&
+                  imported.Tables == (game == "file1" ? 4 : 3),
               game + " imports the tables the PAL disc translates");
         byte[] Cached(string name) =>
             File.ReadAllBytes(Path.Combine(imported.Root, "r001.afs", name));
@@ -518,9 +636,16 @@ internal static class GameLanguageTests {
                   Cached("dm001.bin")
                       .SequenceEqual(TextTables.Write([new(["\u00CFHola!"], Effects(3))])),
               game + " caches tables with the US layout and Spanish text");
-        check(Cached(itemFile).SequenceEqual(
-                  ItemTexts.Merge("r001.afs/" + itemFile, usItems, palItems, []).Data),
-              game + " caches the scenario's items in Spanish");
+        byte[] items =
+            ItemTexts
+                .Merge(game == "file1" ? usItems : ItemFile(168, (8, "KEY"), (72, "A key.")),
+                       palItems)
+                .Data,
+               files = DocumentTexts.Merge(usFiles, palFiles).Data;
+        check(game == "file1" ? Cached(itemFile).SequenceEqual(items) &&
+                                    Cached("file001e.dat").SequenceEqual(files)
+                              : Cached(itemFile).SequenceEqual(Momo(items, files)),
+              game + " caches the scenario's items and documents in Spanish");
         check(!File.Exists(Path.Combine(imported.Root, "r001.afs", "dm002.bin")),
               game + " leaves untranslated tables to the US disc");
         check(new[] { textFont, "d20go04.bin" }.All(

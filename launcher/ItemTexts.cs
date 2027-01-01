@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -70,19 +69,8 @@ internal static class ItemTexts {
         return new(data, translated, untranslated);
     }
 
-    // "MOMO", a count and an (offset, size) pair per member.
-    static (int Start, int Size) Member(byte[] data, int index) {
-        if (index == Whole)
-            return (0, data.Length);
-        Require(data.Length >= 8 && data.AsSpan(0, 4).SequenceEqual("MOMO"u8));
-        uint count = U32(data, 4);
-        Require(index < count && 8 + 8L * count <= data.Length);
-        uint start = U32(data, 8 + 8 * index), size = U32(data, 12 + 8 * index);
-        Require((long)start + size <= data.Length);
-        return ((int)start, (int)size);
-    }
-    static uint U32(byte[] data, int at) =>
-        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at));
+    static (int Start, int Size) Member(byte[] data, int index) =>
+        index == Whole ? (0, data.Length) : MomoPackage.Member(data, index);
 
     internal static ItemMerge Merge(byte[] us, byte[] pal) {
         Require(us.Length == pal.Length);

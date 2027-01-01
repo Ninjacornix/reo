@@ -17,8 +17,8 @@ public partial class MainWindow {
                 ? "Spanish is read once from your own PAL disc image. The US game stays the one that runs."
             : solo
                 ? (settings.Game.Id == "file2"
-                       ? "Room text, item descriptions and part of the prompts and menus are"
-                       : "Room text, scene subtitles, items and part of the prompts and menus are") +
+                       ? "Room text, item descriptions, documents and part of the prompts and menus are"
+                       : "Room text, scene subtitles, items, documents and part of the prompts and menus are") +
                       " in Spanish. Everything else stays in English."
                 : "Co-op runs in English. Spanish is used when you play alone.";
         PlayLanguage.IsVisible = spanish;

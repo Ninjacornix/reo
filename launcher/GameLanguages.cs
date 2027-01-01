@@ -24,7 +24,7 @@ public sealed record ImportedLanguage(string Root, int Tables, int Translated, i
 public static class GameLanguages {
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 5; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 6; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
                           string TableSuffix, string[] Fonts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
@@ -92,7 +92,8 @@ public static class GameLanguages {
         }
     }
 
-    static bool IsText(string file) => UsTable.IsMatch(file) || ItemTexts.Source(file) != null;
+    static bool IsText(string file) => UsTable.IsMatch(file) || ItemTexts.Source(file) != null ||
+                                       DocumentTexts.Source(file) != null;
 
     static ImportedLanguage Imported(string root, Receipt receipt, bool reused) =>
         new(root, receipt.Tables.Count, receipt.Translated, receipt.Untranslated, reused,
@@ -148,8 +149,8 @@ public static class GameLanguages {
         if (fonts.Count != edition.Fonts.Length)
             throw new InvalidDataException("The imported US game is missing its text fonts.");
         var palNames = us.Keys.ToDictionary(name => name, name => {
-            if (ItemTexts.Source(name) is {} items)
-                return items.File;
+            if ((ItemTexts.Source(name)?.File ?? DocumentTexts.Source(name)?.File) is {} package)
+                return package;
             var match = UsTable.Match(name);
             return match.Groups["room"].Value + match.Groups["stem"].Value + edition.TableSuffix +
                    ".bin";
@@ -195,8 +196,15 @@ public static class GameLanguages {
 
     // The US file with the PAL disc's text, unchanged when it has none.
     static ItemMerge Translate(string name, byte[] us, byte[]? pal, HashSet<string> counted) {
-        if (ItemTexts.Source(name) != null)
-            return ItemTexts.Merge(name, us, pal, counted);
+        bool items = ItemTexts.Source(name) != null, documents = DocumentTexts.Source(name) != null;
+        if (items || documents) {
+            var texts = items ? ItemTexts.Merge(name, us, pal, counted) : new(us, 0, 0);
+            if (!documents)
+                return texts;
+            var files = DocumentTexts.Merge(name, texts.Data, pal);
+            return new(files.Data, texts.Translated + files.Translated,
+                       texts.Untranslated + files.Untranslated);
+        }
         var merge = TextTables.Merge(TextTables.Read(us), TextTables.Read(pal ?? []));
         return new(merge.Translated == 0 ? us : TextTables.Write(merge.Slots), merge.Translated,
                    merge.Untranslated);
