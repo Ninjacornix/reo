@@ -1,10 +1,12 @@
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from build_game import game_profile, plan_file
 from export_linux import Graph, compile_options, extract, plan_units, source_groups, stage_python, stage_sysroot
@@ -33,7 +35,7 @@ class LinuxExportTests(unittest.TestCase):
                    ("output/f.cpp", "output_ovl/o2/g.cpp", "output_extra/h.cpp", "output_overlay/i.cpp")]
         unity = self.write(f"{work}/game/recomp/CMakeFiles/{target}.dir/Unity/unity_0_cxx.cxx",
                            "".join(f'#include "{path}"\n' for path in members))
-        include = f"-I{self.root / generated / 'output'}"
+        include = shlex.quote(f"-I{self.root / generated / 'output'}")
 
         def row(name, source, options=""):
             return {"file": str(source), "output": f"recomp/CMakeFiles/{name}.dir/{Path(source).name}.o",
@@ -72,12 +74,34 @@ class LinuxExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tracked"):
             plan_units(self.graph(), others, set(), copied.append)
 
+    def test_camera_exports_only_linked_native_libraries(self):
+        camera = "recomp/overrides/native_camera/room_camera_adapter.cpp"
+        tracked = {camera, "tools/backend.cpp", "tools/resident.cpp", "third_party/PS2Recomp/run.cpp"}
+        for game in GAMES:
+            with self.subTest(game=game):
+                graph = self.graph(game, camera)
+                for name in ("scenario", "world", "unused"):
+                    graph.commands.append({
+                        "file": str(graph.project / ("game/native/" + name + ".cpp")),
+                        "output": f"CMakeFiles/reo_native_gameplay_{name}.dir/source.cpp.o",
+                        "command": "clang++ -O2 -c source.cpp"})
+                linked = ["reo_native_gameplay_scenario", "reo_native_gameplay_world"]
+                inputs = "".join(f"    | recomp/native-gameplay/lib{target}.a\n" for target in linked + linked)
+                with patch("export_linux.subprocess.check_output", return_value=inputs):
+                    units, _, _ = plan_units(graph, tracked | {"game/native/scenario.cpp", "game/native/world.cpp"},
+                                             set(), lambda name: None)
+                self.assertEqual([u["archive"] for u in units if u["id"].startswith("native")], linked)
+                with patch("export_linux.subprocess.check_output", return_value=""):
+                    with self.assertRaisesRegex(ValueError, "scenario library"):
+                        graph.camera_libraries()
+
     def test_external_paths_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "external"):
             self.graph().relocate("/usr/include/example")
 
     def test_only_code_generation_options_are_kept(self):
-        command = (f"clang++ -DA=1 -I{self.root} -isystem {self.root} -I/missing -O3 -std=gnu++20 -msse4.1 "
+        root = shlex.quote(str(self.root))
+        command = (f"clang++ -DA=1 -I{root} -isystem {root} -I/missing -O3 -std=gnu++20 -msse4.1 "
                    "-ffp-contract=off -flto=thin -Winvalid-pch -Xclang -include-pch -Xclang a.pch "
                    "-MD -MT a.o -MF a.d -o a.o -c a.cpp")
         self.assertEqual(compile_options(command, lambda path: "{work}"),
