@@ -43,6 +43,7 @@ option(REO_BUILD_NATIVE_RESOURCE_READS "Build the opt-in Windows File1 synchrono
 option(REO_BUILD_NATIVE_ADX_BLOCK "Build the opt-in File1 keyed mono ADX block adapter" OFF)
 option(REO_BUILD_NATIVE_ADX_STEREO "Build the opt-in File1 keyed stereo/downmix ADX adapters" OFF)
 option(REO_BUILD_NATIVE_PCM "Build the opt-in bounded File1 native PCM backend" OFF)
+option(REO_BUILD_NATIVE_ROOM_CAMERA "Build the native room camera used by the modern camera (docs/MODERN_CAMERA.md)" OFF)
 option(REO_BUILD_NATIVE_MOVIE_POSITION "Build the opt-in guarded File1 movie position publisher" OFF)
 if(REO_BUILD_NATIVE_RESOURCE_READS AND (NOT WIN32 OR NOT REO_BUILD_NATIVE_RESOURCE_OWNER))
     message(FATAL_ERROR "Native resource reads require Windows and REO_BUILD_NATIVE_RESOURCE_OWNER")
@@ -748,6 +749,22 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
     target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/native_netcode.cpp")
     target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/world_sync.cpp")
     target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../network/native/enemy_sync.cpp")
+    if(REO_BUILD_NATIVE_ROOM_CAMERA)
+        if(NOT TARGET reo_native_gameplay_scenario)
+            add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../game/native"
+                "${CMAKE_CURRENT_BINARY_DIR}/native-gameplay" EXCLUDE_FROM_ALL)
+        endif()
+        set(_reo_camera_sources overrides/native_camera/room_camera_adapter.cpp)
+        if(GAME_DEFINE STREQUAL "REO_GAME_FILE1")
+            list(APPEND _reo_camera_sources overrides/native_gameplay/analog_control_adapter.cpp)
+        endif()
+        target_sources(${TARGET_NAME} PRIVATE ${_reo_camera_sources})
+        set_property(SOURCE ${_reo_camera_sources} TARGET_DIRECTORY ${TARGET_NAME}
+            APPEND PROPERTY INCLUDE_DIRECTORIES "${PS2RECOMP_DIR}/ps2xRuntime/src/lib")
+        set_property(SOURCE reo_bootstrap.cpp TARGET_DIRECTORY ${TARGET_NAME}
+            APPEND PROPERTY COMPILE_DEFINITIONS REO_BUILD_NATIVE_ROOM_CAMERA=1)
+        target_link_libraries(${TARGET_NAME} PRIVATE reo_native_gameplay_scenario)
+    endif()
     if(REO_BUILD_NATIVE_SJUNI_ADAPTER AND GAME_DEFINE STREQUAL "REO_GAME_FILE1")
         target_sources(${TARGET_NAME} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/../game/native/sjuni/sjuni.cpp"
@@ -989,7 +1006,7 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
 
                 COMMAND "${REO_SPIRV_VAL}" --target-env vulkan1.2 "${_present_output}/${_present_stage}.spv"
 
-                DEPENDS "${_present_source}/${_present_stage}" "${_present_source}/present_color.glsl" "${_present_source}/present_layout.glsl" "${_present_source}/present_performance.glsl" "${_present_source}/smaa/upstream/SMAA.hlsl" VERBATIM)
+                DEPENDS "${_present_source}/${_present_stage}" "${_present_source}/present_color.glsl" "${_present_source}/present_layout.glsl" "${_present_source}/present_performance.glsl" "${_present_source}/present_warp.glsl" "${_present_source}/smaa/upstream/SMAA.hlsl" VERBATIM)
 
         endforeach()
 

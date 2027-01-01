@@ -169,7 +169,7 @@ def main():
         f"-DPS2RECOMP_BUILD={build / 'ps2recomp'}", f"-DREO_RECOMP_CONFIG_ROOT={generated}",
         "-DREO_BUILD_GPU_GS=ON", f"-DREO_PARALLEL_GS_SOURCE={gs}",
         f"-DREO_PARALLEL_GS_BUILD={build / 'graphics'}", "-DREO_RECOMP_PCH=ON",
-        "-DREO_VULKAN_SDK_MIN=1.3.275",
+        "-DREO_VULKAN_SDK_MIN=1.3.275", "-DREO_BUILD_NATIVE_ROOM_CAMERA=ON",
         f"-DREO_VU_SPECIALIZED_SOURCE={vu / 'specialized/reo_vu_specialized_generated.cpp'}",
         f"-DREO_VU_WHOLE_SOURCE={whole / 'reo_vu_whole_registered_generated.cpp'}")
     run("cmake", "--build", build / "game", "--target", "reo_recomp", "--parallel", args.jobs)
@@ -255,7 +255,7 @@ def build_file2(args, build, ps2, gs, elfio, toml11):
         f"-DPS2RECOMP_BUILD={work / 'ps2recomp'}", f"-DREO_RECOMP_CONFIG_ROOT={config}",
         "-DREO_BUILD_GPU_GS=ON", f"-DREO_PARALLEL_GS_SOURCE={gs}",
         f"-DREO_PARALLEL_GS_BUILD={build / 'graphics'}", "-DREO_RECOMP_PCH=ON",
-        "-DREO_VULKAN_SDK_MIN=1.3.275", f"-DCMAKE_CXX_FLAGS={file2}", f"-DCMAKE_C_FLAGS={file2}",
+        "-DREO_VULKAN_SDK_MIN=1.3.275", "-DREO_BUILD_NATIVE_ROOM_CAMERA=ON", f"-DCMAKE_CXX_FLAGS={file2}", f"-DCMAKE_C_FLAGS={file2}",
         f"-DREO_VU_SPECIALIZED_SOURCE={vu / 'specialized/reo_vu_specialized_generated.cpp'}",
         f"-DREO_VU_WHOLE_SOURCE={whole / 'reo_vu_whole_registered_generated.cpp'}")
     run("cmake", "--build", game, "--target", "reo_recomp_file2", "--parallel", args.jobs)

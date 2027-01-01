@@ -16,6 +16,18 @@ internal static class GameImageCacheTests {
                                 new GameImageCache.Input(library, "runtime.dll") };
             string home = Path.Combine(root, "cache");
             var first = GameImageCache.Prepare(home, files, default);
+            string shaders = Path.Combine(root, "reo-gpu-present");
+            Directory.CreateDirectory(shaders);
+            var withShaders = files.ToList();
+            GameSession.AddOptionalShaders(shaders, withShaders);
+            check(GameImageCache.Prepare(home, withShaders, default) == first,
+                  "Older builds can launch without optional camera shaders");
+            File.WriteAllText(Path.Combine(shaders, "camera_depth.spv"), "depth fixture");
+            GameSession.AddOptionalShaders(shaders, withShaders);
+            var camera = GameImageCache.Prepare(home, withShaders, default);
+            string depth = Path.Combine(Path.GetDirectoryName(camera.Image)!, "reo-gpu-present", "camera_depth.spv");
+            check(camera.Image != first.Image && File.Exists(depth) && File.ReadAllText(depth) == "depth fixture",
+                  "The Windows play folder includes the camera depth shader when supplied");
             var stamp = File.GetLastWriteTimeUtc(first.Image);
             using (File.Open(first.Image, FileMode.Open, FileAccess.Read, FileShare.Read)) {
                 var again = GameImageCache.Prepare(home, files, default);

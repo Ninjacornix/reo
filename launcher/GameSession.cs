@@ -38,6 +38,16 @@ public sealed class GameSession {
     internal static string LegacySaveFolder(string root, string game) =>
         Path.Combine(Settings.Home, "memory-cards", "default", game, "data");
 
+    internal static void AddOptionalShaders(string shaderSource, List<GameImageCache.Input> runtimeFiles) {
+        // GPU helper shaders (camera depth, movies, clears, readbacks) that the game loads from
+        // reo-gpu-present; developer builds without them read the source tree instead.
+        foreach (string shader in new[] { "camera_depth.spv", "movie_ipu_csc_nv12.spv", "resident_image_upload.spv",
+            "clear_setup.spv", "clear_bounds.spv", "clear_write.spv", "resident_readback.spv" }) {
+            string input = Path.Combine(shaderSource, shader);
+            if (File.Exists(input)) runtimeFiles.Add(new(input, "reo-gpu-present/" + shader));
+        }
+    }
+
     public async Task Launch(string root, Settings settings, Controller controller,
                              string? diagnosticRoute = null,
                              IProgress<ImportProgress>? importProgress = null,
@@ -117,13 +127,7 @@ public sealed class GameSession {
             else if (!shader.StartsWith("present_smaa_") || graphics.Environment["REO_POST_AA"] == "smaa")
                 throw new FileNotFoundException("The selected build is missing its presentation shader: " + shader);
         }
-        // GPU helper shaders (movies, context clears, readbacks) that the game loads from
-        // reo-gpu-present; developer builds without them read the source tree instead.
-        foreach (string shader in new[] { "movie_ipu_csc_nv12.spv", "resident_image_upload.spv",
-            "clear_setup.spv", "clear_bounds.spv", "clear_write.spv", "resident_readback.spv" }) {
-            string input = Path.Combine(shaderSource, shader);
-            if (File.Exists(input)) runtimeFiles.Add(new(input, "reo-gpu-present/" + shader));
-        }
+        AddOptionalShaders(shaderSource, runtimeFiles);
         foreach (string dependency in new[] { "msvcp140.dll", "msvcp140_atomic_wait.dll",
             "vcruntime140.dll", "vcruntime140_1.dll", "libc++.dll", "libunwind.dll", "libwinpthread-1.dll" }) {
             string input = Path.Combine(sourceFolder, dependency);

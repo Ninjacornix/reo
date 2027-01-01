@@ -68,6 +68,8 @@ namespace warp {
 struct View {
     float eye[3]{}, forward[3]{}; float lens{}; bool rotation_only{}; bool valid{};
     int64_t ms{}; uint64_t serial{};
+    float subject[3]{};  // position of the followed character
+    bool near_wall{};    // the eye is held in front of a wall
 };
 constexpr unsigned ring_size = 8;
 inline std::atomic<uint32_t> sequence{0};  // seqlock: odd while writing
@@ -117,11 +119,13 @@ inline void write_begin() {
     std::atomic_thread_fence(std::memory_order_release);
 }
 inline void write_end() { sequence.store(sequence.load(std::memory_order_relaxed) + 1, std::memory_order_release); }
-inline void publish(const float eye[3], const float forward[3], float lens, bool rotation_only) {
+inline void publish(const float eye[3], const float forward[3], float lens, bool rotation_only,
+                    const float subject[3], bool near_wall) {
     write_begin();
     const auto serial = ++latest_serial;
     ring[serial % ring_size] = View{{eye[0], eye[1], eye[2]}, {forward[0], forward[1], forward[2]}, lens,
-                                    rotation_only, true, steady_ms(), serial};
+                                    rotation_only, true, steady_ms(), serial,
+                                    {subject[0], subject[1], subject[2]}, near_wall};
     write_end();
 }
 inline void clear() {
@@ -238,15 +242,23 @@ inline bool compute(bool repeat_scanout, uint64_t flip_serial, bool depth_availa
     // otherwise half a step further along the last motion (extrapolation).
     float k = 0.5f;
     if (!get(shown.serial + 1, other)) {
-        if (!get(shown.serial - 1, other)) return false;
+        // Extrapolation could carry the eye through the wall that holds it.
+        if (shown.near_wall || !get(shown.serial - 1, other)) return false;
         k = -0.5f;
     }
     const float dyaw = wrap(yaw_of(other) - yaw_of(shown)), dpitch = pitch_of(other) - pitch_of(shown);
-    const float dx = other.eye[0] - shown.eye[0], dy = other.eye[1] - shown.eye[1], dz = other.eye[2] - shown.eye[2];
+    float dx = other.eye[0] - shown.eye[0], dy = other.eye[1] - shown.eye[1], dz = other.eye[2] - shown.eye[2];
     const float move = std::sqrt(dx * dx + dy * dy + dz * dz);
     // Cuts, recentres, view and shoulder snaps are not motion.
     if (std::fabs(dyaw) > 0.35f || std::fabs(dpitch) > 0.35f || move > 150.f) return false;
     if (std::fabs(dyaw) < 1e-5f && std::fabs(dpitch) < 1e-5f && move < 1e-3f) return false;
+    // Characters move at the game's rate. Following one halfway to its next position would show
+    // it stepping back on every repeated frame, so only the motion around it is in between.
+    if (!shown.rotation_only) {
+        dx -= other.subject[0] - shown.subject[0];
+        dy -= other.subject[1] - shown.subject[1];
+        dz -= other.subject[2] - shown.subject[2];
+    }
     const float yaw_t = yaw_of(shown) + k * dyaw, pitch_t = pitch_of(shown) + k * dpitch;
     const auto mapping = depth_mapping();
     if (mapping.on && depth_available) {

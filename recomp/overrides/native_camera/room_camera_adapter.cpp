@@ -122,15 +122,6 @@ constexpr std::uint32_t world_joint_table = 0x820, head_joint = 21;
 constexpr std::uint32_t head_joint_pointer = world_joint_table + head_joint * sizeof(std::uint32_t);
 constexpr std::uint32_t joint_translation = 0x30;
 constexpr float standing_head_height = 162.f;
-
-// Scripted actions own the actor immediately, even while the view waits
-// out yield_delay. A crawl can also continue without a camera selection.
-constexpr bool allow_camera_controls(bool scripted, float head_height) {
-    return !scripted && head_height >= standing_head_height * 0.5f;
-}
-static_assert(allow_camera_controls(false, standing_head_height));
-static_assert(!allow_camera_controls(true, standing_head_height));
-static_assert(!allow_camera_controls(false, 45.f));
 // Free aim request from the camera: elevation units and the steady-clock ms it was set.
 std::atomic<int> free_aim_units{0};
 std::atomic<std::int64_t> free_aim_ms{0};
@@ -215,6 +206,9 @@ struct ThirdPerson {
 };
 struct ThirdPersonState {
     bool active{}, smoothed{};
+    bool aimed{};         // the last update was aiming
+    float aim_offset{};   // from the view to the character's heading while aiming
+    float arm_length{-1.f};  // shown fraction of the camera arm; negative: take the next one as is
     float yaw{}, pitch{};  // radians
     t::Vector eye{}, aim{}, pivot{};  // pivot: smoothed follow position (translation only)
     std::uint64_t imports_seen{};
@@ -634,10 +628,7 @@ public:
         if (!tp.enabled && !tp.log) return;
         const auto& state = sequences.snapshot();
         const auto actor = state.actor;
-        if (actor >= primary_actors) {
-            if (tp.enabled) { reo_pad_tap::set_aim_left(-1); free_aim_ms.store(0); }
-            return;
-        }
+        if (actor >= primary_actors) return;
         const auto base = actors_at + actor_stride * actor;
         const auto position = g.get<t::Vector>(base + actor_position);
         const auto actor_angle = float(g.get<std::int16_t>(base + actor_yaw)) * yaw_turn;
@@ -661,7 +652,7 @@ public:
         }
         if (state.selection != 0 && float(tps.selection_frames) >= tp.yield_delay) {
             tps.active = false; tps.smoothed = false; ++tps.yielded;
-            reo::performance::request_crosshair(false); reo_pad_tap::set_aim_left(-1); free_aim_ms.store(0);
+            reo::performance::request_crosshair(false); reo_pad_tap::set_aim_left(-1);
             reo::performance::warp::clear();
             return;
         }
@@ -670,7 +661,7 @@ public:
         const auto pressed_now = std::uint16_t(pad.pressed & ~tps.previous_pressed);
         tps.previous_pressed = pad.pressed;
         if (!tps.active || tps.imports_seen != counts.imports) {
-            tps.active = true; tps.smoothed = false; tps.imports_seen = counts.imports;
+            tps.active = true; tps.smoothed = false; tps.arm_length = -1.f; tps.imports_seen = counts.imports;
             tps.yaw = actor_angle; tps.pitch = tp.pitch * degrees;
         }
         if (pressed_now & reo_pad_tap::R3) {
@@ -681,7 +672,7 @@ public:
         tps.shoulder_blend += (tps.shoulder - tps.shoulder_blend) * 0.35f;
         if (std::fabs(tps.shoulder - tps.shoulder_blend) < 0.01f) tps.shoulder_blend = tps.shoulder;
         // L3 switches between third and first person.
-        if (pressed_now & reo_pad_tap::L3) { tps.first_person = !tps.first_person; tps.smoothed = false; ++tps.view_switches; }
+        if (pressed_now & reo_pad_tap::L3) { tps.first_person = !tps.first_person; tps.smoothed = false; tps.arm_length = -1.f; ++tps.view_switches; }
         const auto axis = [](std::uint8_t v) {
             const float x = (float(v) - 128.f) / 127.f;
             const float dead = 0.18f;
@@ -702,9 +693,7 @@ public:
         if (tps.yaw > 3.14159265f) tps.yaw -= 6.28318531f;
         if (tps.yaw < -3.14159265f) tps.yaw += 6.28318531f;
 
-        const auto head = pose_head(g, base, position);
-        const bool control = allow_camera_controls(state.selection != 0, head.y - position.y);
-        const bool aiming = control && (pad.pressed & reo_pad_tap::R1) != 0;
+        const bool aiming = (pad.pressed & reo_pad_tap::R1) != 0;
         reo::performance::request_crosshair(tp.crosshair != 0.f && (aiming || tps.first_person));
         const float cp = std::cos(tps.pitch), sp = std::sin(tps.pitch);
         const t::Vector forward{std::sin(tps.yaw) * cp, -sp, std::cos(tps.yaw) * cp};
@@ -714,6 +703,7 @@ public:
 
         // Follow the animated pose, including when a crouch or fall leaves the
         // actor origin at floor level. Blend toward the upper body as it lowers.
+        const auto head = pose_head(g, base, position);
         const float pose_drop = std::clamp(position.y + standing_head_height - head.y, 0.f, 145.f);
         const float horizontal_follow = std::clamp(pose_drop / 100.f, 0.f, 0.65f);
         const t::Vector pose_center{position.x + (head.x - position.x) * horizontal_follow,
@@ -765,10 +755,16 @@ public:
                               camera_ray(ctx, g, anchor, add(probe, right, -camera_clearance))});
         } catch (...) {}  // Keep the eye on the actor's side if the room query is unavailable.
         const bool camera_blocked = reach < 1.f;
-        if (camera_blocked) {
-            eye = add(anchor, arm, std::max(0.f, reach * (1.f + padding) - padding));
-            ++tps.collisions;
+        // An obstacle that enters or leaves the line of sight, such as a pillar while turning,
+        // must not make the camera jump: shorten the arm over a few frames and extend it slowly.
+        const float free_arm = camera_blocked ? std::max(0.f, reach * (1.f + padding) - padding) : 1.f;
+        if (tps.first_person || tps.arm_length < 0.f) tps.arm_length = free_arm;
+        else {
+            tps.arm_length += (free_arm - tps.arm_length) * (free_arm < tps.arm_length ? 0.5f : 0.15f);
+            if (std::fabs(free_arm - tps.arm_length) < 0.005f) tps.arm_length = free_arm;
         }
+        if (camera_blocked) ++tps.collisions;
+        if (tps.arm_length < 1.f) eye = add(anchor, arm, tps.arm_length);
 
         const float sx = axis(pad.left_x), sy = -axis(pad.left_y);  // sy > 0: forward
         // Move relative to the camera with a knee-height wall test (body radius).
@@ -798,8 +794,16 @@ public:
             } catch (...) {}
             const t::Vector gun{pose_center.x, position.y + tp.gun_height - pose_drop, pose_center.z};
             const float aim_dx = point.x - gun.x, aim_dy = point.y - gun.y, aim_dz = point.z - gun.z;
-            const float horizontal = std::hypot(aim_dx, aim_dz);
-            const float face = horizontal > 1.f ? std::atan2(aim_dx, aim_dz) : tps.yaw;
+            // The camera looks past the shoulder, so a point near the feet or on close furniture
+            // lies far to the side of the gun, or behind it, and would spin the character. Keep
+            // the heading of a point at least this far ahead, and ease in the correction when the
+            // view moves between near and far surfaces.
+            constexpr float nearest_heading = 250.f, nearest_height = 60.f;
+            const float ahead = aim_dx * flat.x + aim_dz * flat.z, across = aim_dx * right.x + aim_dz * right.z;
+            const float horizontal = std::hypot(std::max(ahead, nearest_height), across);
+            const float offset = -std::atan2(across, std::max(ahead, nearest_heading));
+            tps.aim_offset = tps.aimed ? tps.aim_offset + (offset - tps.aim_offset) * 0.3f : offset;
+            const float face = std::remainder(tps.yaw + tps.aim_offset, 6.28318530718f);
             const float elevation = std::atan2(aim_dy, std::max(horizontal, 1.f));
             const auto face_units = std::int16_t(std::lround(face / yaw_turn));
             const int elevation_units = std::clamp(int(std::lround(elevation / yaw_turn)), -0x2000, 0x2000);
@@ -810,8 +814,10 @@ public:
             const float elevation_degrees = elevation / degrees;
             reo_pad_tap::set_aim_left(elevation_degrees > -tp.aim_up ? 0x00 : elevation_degrees < -tp.aim_down ? 0xff : 0x80);
             ++tps.aim_frames;
+            tps.aimed = true;
             camera_move(sx, sy);
-        } else if (control && tp.face != 0.f) {
+        } else if (tp.face != 0.f) {
+            tps.aimed = false;
             free_aim_ms.store(0);
             const float magnitude = std::min(1.f, std::sqrt(sx * sx + sy * sy));
             const bool ahead = sy > 0.f && std::fabs(sx) <= sy * 0.6f;
@@ -828,9 +834,19 @@ public:
             } else {
                 // Keep the last movement heading when the stick returns to center.
                 reo_pad_tap::set_aim_left(-1);
-                if (magnitude > 0.f) ++tps.free_move_frames;
+                if (magnitude > 0.f) {
+                    ++tps.free_move_frames;
+                    // The game's run keeps its heading, so turn a running character toward the
+                    // stick direction here. Walking already follows the stick.
+                    if (pad.pressed & reo_pad_tap::CIRCLE) {
+                        const float turn = std::remainder(tps.yaw - std::atan2(sx, sy) - actor_angle, 6.28318530718f);
+                        const float limit = std::max(1.f, tp.turn_rate) * degrees;
+                        const float facing = actor_angle + std::clamp(turn, -limit, limit);
+                        g.put<std::int16_t>(base + actor_yaw, std::int16_t(std::lround(facing / yaw_turn)));
+                    }
+                }
             }
-        } else { reo_pad_tap::set_aim_left(-1); free_aim_ms.store(0); }
+        } else { tps.aimed = false; reo_pad_tap::set_aim_left(-1); free_aim_ms.store(0); }
 
         if (log_sample)
             std::fprintf(stderr, "[NATIVE-ROOM-CAMERA-TPS] actor=%u pos=%.1f,%.1f,%.1f actor_yaw=%.1f cam_yaw=%.1f cam_pitch=%.1f active=1 eye=%.1f,%.1f,%.1f stick=%.2f,%.2f head=%.1f,%.1f,%.1f target_y=%.1f reach=%.3f first=%d\n",
@@ -845,14 +861,11 @@ public:
         // Presentation warp (performance.h): every update publishes the camera; the
         // presenter reprojects the repeated scanout (depth mode for any view, rotation
         // mode only for first person, which turns in place).
-        if (camera_blocked) {
-            // Reprojection can otherwise extrapolate an unclipped eye through the wall.
-            reo::performance::warp::clear();
-        } else {
-            const float view[3] = {forward.x, forward.y, forward.z};
-            const float at[3] = {eye.x, eye.y, eye.z};
-            reo::performance::warp::publish(at, view, parameters.lens, tps.first_person);
-        }
+        const float shown_view[3] = {forward.x, forward.y, forward.z};
+        const float shown_eye[3] = {eye.x, eye.y, eye.z};
+        const float shown_subject[3] = {position.x, position.y, position.z};
+        reo::performance::warp::publish(shown_eye, shown_view, parameters.lens, tps.first_person, shown_subject,
+                                         tps.arm_length < 1.f);
         ++tps.frames;
         // Free camera: no zone hand-off latch for the analog direction (6621F0).
         auto relatched = sequences.snapshot(); relatched.selection_changed = 0; sequences.restore(relatched);

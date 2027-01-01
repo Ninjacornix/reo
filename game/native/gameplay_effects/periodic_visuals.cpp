@@ -394,7 +394,7 @@ PeriodicVisuals::ProjectileTrailCreated PeriodicVisuals::create_projectile_trail
     gameplay_actors::EntityId id;
     try{
         auto node=std::make_unique<Node>();node->periodic=false;node->bank=bank_;node->descriptor=0x12;node->category=6;node->flags=0x8193;node->visible=false;
-        node->projectile.emplace();auto& state=*node->projectile;state.world=&world;state.parent=parent;state.parent_id=parent_id;state.variant=variant;state.root=*root;state.state.basis=parent->pose_work->basis;
+        node->projectile.emplace(Node::ProjectileTrail{});auto& state=*node->projectile;state.world=&world;state.parent=parent;state.parent_id=parent_id;state.variant=variant;state.root=*root;state.state.basis=parent->pose_work->basis;
         const auto made=entities_.create(std::move(node));if(made.status!=gameplay_actors::EntityStatus::completed)return{made.status==gameplay_actors::EntityStatus::full?WorkStatus::pool_full:WorkStatus::unavailable,{}};
         id=made.id;order_.push_front(id);return{WorkStatus::completed,id};
     }catch(const std::bad_alloc&){if(id)retire_node(id);failure_=VisualStatus::no_memory;return{};}
@@ -411,7 +411,7 @@ PeriodicVisuals::SurfaceFollowerCreated PeriodicVisuals::create_surface_follower
     gameplay_actors::EntityId id;
     try{
         auto node=std::make_unique<Node>();node->periodic=false;node->bank=bank_;node->category=7;node->visible=false;
-        node->surface_follower.emplace();auto& binding=*node->surface_follower;binding.world=&world;binding.parent=parent;binding.parent_id=parent_id;
+        node->surface_follower.emplace(Node::SurfaceFollower{});auto& binding=*node->surface_follower;binding.world=&world;binding.parent=parent;binding.parent_id=parent_id;
         const auto made=entities_.create(std::move(node));if(made.status!=gameplay_actors::EntityStatus::completed)return{made.status==gameplay_actors::EntityStatus::full?WorkStatus::pool_full:WorkStatus::unavailable,{}};
         id=made.id;order_.push_front(id);return{WorkStatus::completed,id};
     }catch(const std::bad_alloc&){if(id)retire_node(id);failure_=VisualStatus::no_memory;return{};}
