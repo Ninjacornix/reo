@@ -26,7 +26,7 @@
 
 using namespace reo;
 
-// Simulated GLFW: the eight calls linux_input.cpp makes.
+// Simulated GLFW: the calls linux_input.cpp makes.
 namespace {
 struct Joystick {
     std::string name, guid;
@@ -35,7 +35,13 @@ struct Joystick {
 };
 std::map<int, Joystick> joysticks;
 std::set<int> keys, mouseButtons;
-bool windowFocused = true;
+bool windowFocused = true, windowHovered = true;
+int cursorMode = GLFW_CURSOR_NORMAL, rawMotion = GLFW_FALSE;
+double cursorX = 0, cursorY = 0;
+int otherEnters = 0;
+GLFWcursorenterfun enterCallback = [](GLFWwindow*, int) { ++otherEnters; };
+int otherScrolls = 0; // Scroll events that reached the callback installed before ours.
+GLFWscrollfun scrollCallback = [](GLFWwindow*, double, double) { ++otherScrolls; };
 int windowStorage = 0;
 int fullscreenToggles = 0;
 
@@ -56,7 +62,25 @@ int glfwGetMouseButton(GLFWwindow*, int button) {
     return mouseButtons.count(button) ? GLFW_PRESS : GLFW_RELEASE;
 }
 int glfwGetWindowAttrib(GLFWwindow*, int attribute) {
-    return attribute == GLFW_FOCUSED && windowFocused;
+    return attribute == GLFW_FOCUSED ? windowFocused : attribute == GLFW_HOVERED && windowHovered;
+}
+void glfwGetCursorPos(GLFWwindow*, double* x, double* y) {
+    *x = cursorX;
+    *y = cursorY;
+}
+void glfwSetInputMode(GLFWwindow*, int mode, int value) {
+    (mode == GLFW_CURSOR ? cursorMode : rawMotion) = value;
+}
+int glfwRawMouseMotionSupported() {
+    return GLFW_TRUE;
+}
+GLFWcursorenterfun glfwSetCursorEnterCallback(GLFWwindow*, GLFWcursorenterfun callback) {
+    std::swap(enterCallback, callback);
+    return callback;
+}
+GLFWscrollfun glfwSetScrollCallback(GLFWwindow*, GLFWscrollfun callback) {
+    std::swap(scrollCallback, callback);
+    return callback;
 }
 int glfwJoystickIsGamepad(int jid) {
     const auto* found = joystick(jid);
@@ -430,6 +454,132 @@ void rumblePlays() {
     CHECK(fcntl(fd, F_GETFD) < 0);
 }
 
+struct Motion {
+    int x = -1, y = -1, wheel = -1;
+    bool captured = false;
+    bool is(int dx, int dy, int notches) const {
+        return x == dx && y == dy && wheel == notches;
+    }
+};
+Motion motion() {
+    sample();
+    Motion result;
+    result.captured = ps2HostTakeMouseDelta(&result.x, &result.y, &result.wheel);
+    return result;
+}
+
+void mouseLook() {
+    // Nothing is captured before the camera asks for it.
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT};
+    CHECK(!motion().captured && cursorMode == GLFW_CURSOR_NORMAL);
+    mouseButtons.clear();
+    ps2HostSetMouseLook(true);
+    CHECK(!motion().captured);
+
+    // A click outside the window does nothing; one inside captures and stays out of the game.
+    windowHovered = false;
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT};
+    CHECK(!motion().captured);
+    mouseButtons.clear();
+    motion();
+    windowHovered = true;
+    cursorX = 100;
+    cursorY = 50;
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT};
+    auto moved = motion();
+    CHECK(moved.captured && moved.is(0, 0, 0) && ps2HostMouseButtons() == 0);
+    CHECK(cursorMode == GLFW_CURSOR_DISABLED && rawMotion == GLFW_TRUE);
+    mouseButtons.clear();
+    motion();
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT};
+    motion();
+    CHECK(ps2HostMouseButtons() == 3);
+    mouseButtons.clear();
+
+    // Motion is relative and taken once, slow motion adds up, and a wheel notch is 120.
+    cursorX += 12;
+    cursorY -= 5;
+    scrollCallback(nullptr, 0, -1);
+    CHECK(motion().is(12, -5, -120) && otherScrolls == 1);
+    CHECK(motion().is(0, 0, 0) && ps2HostMouseButtons() == 0);
+    cursorX += .6;
+    CHECK(motion().is(0, 0, 0));
+    cursorX += .6;
+    CHECK(motion().is(1, 0, 0));
+
+    // Motion made while the camera does not run is dropped.
+    cursorX += 500;
+    sample();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(motion().is(0, 0, 0));
+    cursorX += 3;
+    CHECK(motion().is(3, 0, 0));
+
+    // A pointer entering the window replaces the accumulated position: that is not motion.
+    cursorX += 7;
+    enterCallback(nullptr, GLFW_TRUE);
+    cursorX = 960;
+    cursorY = 540;
+    CHECK(motion().is(7, 0, 0) && otherEnters == 1);
+    cursorX += 3;
+    CHECK(motion().is(3, 0, 0));
+
+    // C frees the cursor, and holding it does not matter.
+    keys = {GLFW_KEY_C};
+    CHECK(!motion().captured && cursorMode == GLFW_CURSOR_NORMAL);
+    CHECK(!motion().captured);
+    keys.clear();
+}
+
+// REO_LINUX_MOUSE_BUTTONS also works with mouse look, except for the click that captures.
+void mouseLookButtonsMapped() {
+    ps2HostSetMouseLook(true);
+    CHECK(neutral(sample()));
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT};
+    CHECK(neutral(sample()) && cursorMode == GLFW_CURSOR_DISABLED);
+    CHECK(neutral(sample()));
+    mouseButtons.clear();
+    CHECK(neutral(sample()));
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT};
+    CHECK(sample().buttons == uint16_t(~(PS2_CROSS | PS2_R1)));
+}
+
+void mouseLookFocusLoss() {
+    ps2HostSetMouseLook(true);
+    motion();
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT};
+    CHECK(motion().captured);
+    // GLFW only releases its pointer grab on FocusOut while the mode is still disabled.
+    windowFocused = false;
+    CHECK(!motion().captured && cursorMode == GLFW_CURSOR_DISABLED && ps2HostMouseButtons() == 0);
+    // Returning leaves the cursor free until the next click.
+    mouseButtons.clear();
+    windowFocused = true;
+    CHECK(!motion().captured && cursorMode == GLFW_CURSOR_NORMAL);
+    CHECK(!motion().captured);
+    mouseButtons = {GLFW_MOUSE_BUTTON_LEFT};
+    CHECK(motion().captured && cursorMode == GLFW_CURSOR_DISABLED);
+}
+
+void cameraMovement() {
+    // The movement keys drive the left stick and leave the D-pad alone.
+    const auto stick = [](std::set<int> held, int x, int y) {
+        keys = std::move(held);
+        const auto pad = sample();
+        return pad.left_x == x && pad.left_y == y && pad.buttons == 0xffff;
+    };
+    CHECK(stick({GLFW_KEY_W}, 128, 0) && stick({GLFW_KEY_S}, 128, 255));
+    CHECK(stick({GLFW_KEY_A}, 0, 128) && stick({GLFW_KEY_D}, 255, 128));
+    CHECK(stick({GLFW_KEY_W, GLFW_KEY_D}, 255, 0));
+    CHECK(stick({GLFW_KEY_W, GLFW_KEY_S}, 128, 128));
+    keys = {GLFW_KEY_SPACE, GLFW_KEY_UP};
+    CHECK(sample().buttons == uint16_t(~PS2_CROSS) && sample().right_y == 0);
+    // A gamepad stick still works when no movement key is held.
+    keys.clear();
+    connect(GLFW_JOYSTICK_1).state.axes[GLFW_GAMEPAD_AXIS_LEFT_X] = 1;
+    CHECK(sample().left_x == 255);
+}
+
 void rumbleIdenticalPads() {
     addDualShock3("event4");
     addDualShock3("event5");
@@ -614,6 +764,14 @@ const std::vector<Case> cases = {
       {"REO_LINUX_INVERT_RIGHT_Y", "1"},
       {"REO_LINUX_DEADZONE", "90"}}},
     {"fullscreen shortcut", fullscreenShortcut, {}},
+    {"mouse look", mouseLook, {}},
+    {"mouse look with mapped buttons",
+     mouseLookButtonsMapped,
+     {{"REO_LINUX_MOUSE_BUTTONS", "14,11,16"}}},
+    {"mouse look focus loss", mouseLookFocusLoss, {}},
+    {"modern camera movement",
+     cameraMovement,
+     {{"REO_NATIVE_ROOM_CAMERA", "1"}, {"REO_CAMERA_MOD", "tps"}}},
     {"keyboard only", keyboardDevice, {{"REO_LINUX_INPUT_DEVICE", "keyboard"}}},
     {"second gamepad only", secondGamepad, {{"REO_LINUX_INPUT_DEVICE", "1"}}},
     {"rumble", rumblePlays, {}},

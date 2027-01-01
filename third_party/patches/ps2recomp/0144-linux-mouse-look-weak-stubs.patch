@@ -1,0 +1,16 @@
+--- a/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Host/Win32ModalRender.cpp
+@@ -352,9 +352,10 @@
+     return reoMetalLayerForWindow(nativeWindow, width, height);
+ }
+ #else
+-void ps2HostSetMouseLook(bool) {}
+-bool ps2HostTakeMouseDelta(int *dx, int *dy, int *wheel) { if (dx) *dx = 0; if (dy) *dy = 0; if (wheel) *wheel = 0; return false; }
+-unsigned ps2HostMouseButtons() { return 0; }
++// Weak: REO implements mouse look for Linux in runtime/input/linux_input.cpp.
++__attribute__((weak)) void ps2HostSetMouseLook(bool) {}
++__attribute__((weak)) bool ps2HostTakeMouseDelta(int *dx, int *dy, int *wheel) { if (dx) *dx = 0; if (dy) *dy = 0; if (wheel) *wheel = 0; return false; }
++__attribute__((weak)) unsigned ps2HostMouseButtons() { return 0; }
+ void ps2InstallModalRender(void *, void (*)()) {}
+ #if defined(__linux__)
+ #include <algorithm>

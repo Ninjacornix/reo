@@ -63,6 +63,9 @@ struct Configuration {
     float deadzone = .15f;
     int device = -1; // -1 auto, -2 keyboard, otherwise gamepad index.
     bool rumble = true;
+    // The modern camera walks relative to the view, which needs the left stick: the movement keys
+    // drive it instead of the D-pad, as the Windows launcher does (InputMapping.cs).
+    bool analogMovement = false;
     bool operator==(const Configuration&) const = default;
     // Applies the values that lookup finds and keeps the others.
     template <typename Lookup> void apply(Lookup lookup) {
@@ -109,6 +112,10 @@ Configuration& config() {
     static Configuration value = [] {
         Configuration launch;
         launch.apply([](const char* name) { return std::getenv(name); });
+        const char* native = std::getenv("REO_NATIVE_ROOM_CAMERA");
+        const char* mod = std::getenv("REO_CAMERA_MOD");
+        launch.analogMovement =
+            native && mod && !std::strcmp(native, "1") && !std::strcmp(mod, "tps");
         return launch;
     }();
     return value;
@@ -220,6 +227,103 @@ DualShock2State gamepad(const GLFWgamepadstate& state) {
     return remap(pad);
 }
 
+// Mouse look for the modern camera: the Linux side of ps2HostSetMouseLook and its companions,
+// which are implemented for Windows in PS2Recomp's Win32ModalRender.cpp. The game thread requests
+// it and takes the motion; every GLFW call stays on the window thread.
+class MouseLook {
+  public:
+    std::atomic<bool> requested{false}, captured{false};
+    std::atomic<int> dx{0}, dy{0}, wheel{0};
+    std::atomic<unsigned> buttons{0};
+
+    void update(GLFWwindow* window, bool active) {
+        if (!window || !requested.load())
+            return;
+        if (!scrollInstalled) {
+            // Keep raylib's own callbacks working.
+            previousScroll = glfwSetScrollCallback(window, scrolled);
+            previousEnter = glfwSetCursorEnterCallback(window, entered);
+            scrollInstalled = true;
+        }
+        unsigned held = 0;
+        for (int i = 0; i < 3; ++i)
+            if (active && glfwGetMouseButton(window, i) == GLFW_PRESS)
+                held |= 1u << i;
+        // C frees the cursor, and a click in the window captures it. That click stays out of the
+        // game until it is released.
+        const bool c = active && glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
+        if (captured && !active) {
+            // GLFW releases its grab itself when it handles FocusOut, but only while the cursor mode
+            // is still disabled. Changing the mode now would leave the pointer grabbed.
+            captured = false;
+            restoreCursor = true;
+        } else if (active && (restoreCursor || (captured && c && !cWasDown))) {
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            captured = restoreCursor = false;
+        } else if (!captured && (held & ~lastHeld) && glfwGetWindowAttrib(window, GLFW_HOVERED)) {
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            if (glfwRawMouseMotionSupported())
+                glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+            glfwGetCursorPos(window, &lastX, &lastY);
+            dx = dy = wheel = 0;
+            replaced = false;
+            swallowed = held;
+            captured = true;
+        }
+        cWasDown = c;
+        lastHeld = held;
+        swallowed &= held;
+        buttons = captured ? held & ~swallowed : 0;
+        if (!captured)
+            return;
+        if (replaced) {
+            glfwGetCursorPos(window, &lastX, &lastY);
+            replaced = false;
+        }
+        collect(window);
+    }
+
+  private:
+    void collect(GLFWwindow* window) {
+        double x = 0, y = 0;
+        glfwGetCursorPos(window, &x, &y);
+        // Keep the fraction, so slow motion is not lost.
+        const int stepX = int(x - lastX), stepY = int(y - lastY);
+        dx += stepX;
+        dy += stepY;
+        lastX += stepX;
+        lastY += stepY;
+    }
+    static inline GLFWscrollfun previousScroll = nullptr;
+    static inline GLFWcursorenterfun previousEnter = nullptr;
+    bool replaced = false; // GLFW put another position in place of the accumulated motion.
+    bool scrollInstalled = false, cWasDown = false, restoreCursor = false;
+    unsigned lastHeld = 0, swallowed = 0;
+    double lastX = 0, lastY = 0;
+    static void scrolled(GLFWwindow* window, double x, double y);
+    static void entered(GLFWwindow* window, int inside);
+};
+MouseLook mouseLook;
+void MouseLook::scrolled(GLFWwindow* window, double x, double y) {
+    // Windows reports 120 per wheel notch.
+    if (mouseLook.captured)
+        mouseLook.wheel += int(std::lround(y * 120));
+    if (previousScroll)
+        previousScroll(window, x, y);
+}
+
+// When the server reports that the pointer entered the window, GLFW replaces the position with the
+// pointer's own, even in the disabled mode where it accumulates motion. The difference is not a
+// movement and would throw the view thousands of counts away. This runs just before that.
+void MouseLook::entered(GLFWwindow* window, int inside) {
+    if (inside && mouseLook.captured && !mouseLook.replaced) {
+        mouseLook.collect(window);
+        mouseLook.replaced = true;
+    }
+    if (previousEnter)
+        previousEnter(window, inside);
+}
+
 DualShock2State keyboardPad(GLFWwindow* window, bool enterReserved) {
     DualShock2State pad;
     pad.reset();
@@ -233,8 +337,20 @@ DualShock2State keyboardPad(GLFWwindow* window, bool enterReserved) {
     constexpr int mouseButtons[] = {GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT,
                                     GLFW_MOUSE_BUTTON_MIDDLE};
     for (unsigned i = 0; i < 3; ++i)
-        if (config().mouse[i] < 16 && glfwGetMouseButton(window, mouseButtons[i]) == GLFW_PRESS)
+        // With mouse look, the click that captures the cursor stays out of the game.
+        if (config().mouse[i] < 16 &&
+            (mouseLook.requested ? (mouseLook.buttons >> i & 1) != 0
+                                 : glfwGetMouseButton(window, mouseButtons[i]) == GLFW_PRESS))
             pad.buttons &= ~(1u << config().mouse[i]);
+    if (config().analogMovement) {
+        const auto held = [&pad](PS2Button bit) { return !(pad.buttons & bit); };
+        const auto stick = [](bool low, bool high) {
+            return uint8_t(low == high ? 128 : low ? 0 : 255);
+        };
+        pad.left_x = stick(held(PS2_LEFT), held(PS2_RIGHT));
+        pad.left_y = stick(held(PS2_UP), held(PS2_DOWN));
+        pad.buttons |= PS2_LEFT | PS2_RIGHT | PS2_UP | PS2_DOWN;
+    }
     const auto& camera = config().camera;
     pad.right_x = down(camera[2]) ? 0 : down(camera[3]) ? 255 : 128;
     pad.right_y = down(camera[0]) ? 0 : down(camera[1]) ? 255 : 128;
@@ -454,6 +570,7 @@ void capture(void* glfwWindow) {
             lastActive = int(active);
         }
     }
+    mouseLook.update(window, active);
     DualShock2State keyPad;
     keyPad.reset();
     if (active)
@@ -476,6 +593,10 @@ DualShock2State read(int port, bool includeKeyboard) {
         result.buttons &= keyboard.buttons;
         for (unsigned i = 0; i < 12; ++i)
             result.pressure[i] = std::max(result.pressure[i], keyboard.pressure[i]);
+        if (keyboard.left_x != 128)
+            result.left_x = keyboard.left_x;
+        if (keyboard.left_y != 128)
+            result.left_y = keyboard.left_y;
         if (keyboard.right_x != 128)
             result.right_x = keyboard.right_x;
         if (keyboard.right_y != 128)
@@ -491,4 +612,25 @@ void rumble(uint32_t value) {
 
 void reoLinuxInputCapture(void* glfwWindow) {
     reo::linux_input::capture(glfwWindow);
+}
+
+void ps2HostSetMouseLook(bool enabled) {
+    reo::linux_input::mouseLook.requested = enabled;
+}
+bool ps2HostTakeMouseDelta(int* dx, int* dy, int* wheel) {
+    auto& look = reo::linux_input::mouseLook;
+    // The camera asks 30 times per second while it runs. Drop the motion made during a menu, a door
+    // or a cutscene, which would otherwise turn the view at once afterwards.
+    static auto last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last > std::chrono::milliseconds(250))
+        look.dx = look.dy = look.wheel = 0;
+    last = now;
+    *dx = look.dx.exchange(0);
+    *dy = look.dy.exchange(0);
+    *wheel = look.wheel.exchange(0);
+    return look.captured;
+}
+unsigned ps2HostMouseButtons() {
+    return reo::linux_input::mouseLook.buttons;
 }
