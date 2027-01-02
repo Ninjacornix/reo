@@ -1,0 +1,57 @@
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/CriAudio.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/CriAudio.cpp
+@@ -218,6 +218,7 @@
+     uint32_t left=0,right=0,channels=0,frequency=48000,volume=256;
+     float mixerGain=1;
+     bool playing=false,draining=false; double phase=0; // draining: stopped by the game, plays out accepted PCM
++    bool heldForResume=false; // stopped by a mid-stream pause; its queued PCM waits for the resume
+     uint64_t drainLeft=0; // samples still owed by a drain: only PCM queued when the game stopped the voice
+     uint64_t lateSamples=0, skippedSamples=0, startNs=0, firstNs=0, startByte=0;
+     bool firstReported=false;
+@@ -458,6 +459,7 @@
+     // The RNA state is re-applied every tick and still says "playing" until the PS2RNA
+     // stop command arrives; a mid-stream pause must hold until that stop or a resume.
+     if (pausedMidStream.count(voice)) playing=false;
++    if (playing) v.heldForResume=false;
+     if (playing) v.draining=false;
+     else if (v.draining) playing=true; // drain() requested: keep playing until the queue empties
+     v.left=left;v.right=right;v.channels=std::min(nch,2u);
+@@ -488,6 +490,7 @@
+ void drain(uint32_t voice) {
+     if(backend_detail::invoke_void<&BackendApiV1::drain>(voice))return;
+     std::lock_guard<std::mutex> lock(mutex);
++    if (pausedMidStream.count(voice)) voices[voice].heldForResume=true;
+     if (pausedMidStream.erase(voice)) return; // a real pause: stop now, keep the queue for the resume
+     auto it=voices.find(voice);
+     if (it==voices.end() || !it->second.playing) return;
+@@ -509,6 +512,19 @@
+     const auto it=voices.find(voice);
+     if (it!=voices.end()) { it->second.playing=false;it->second.draining=false;it->second.lateSamples=0; }
+ }
++// The game starts another stream on a voice it paused mid-stream, so the resume never comes.
++// The guest waits for its outstanding chunks before the new stream is ready to play, and only
++// playback returns them: drop the held PCM. Speech tails that are still draining are kept.
++void discardHeld(uint32_t voice) {
++    std::lock_guard<std::mutex> lock(mutex);
++    const auto it=voices.find(voice);
++    if (it==voices.end() || (!it->second.heldForResume && !pausedMidStream.count(voice))) return;
++    it->second.heldForResume=false;
++    for (const uint32_t key : {it->second.left,it->second.right}) {
++        const auto channel=channels.find(key);
++        if (channel!=channels.end()) { channel->second.pcm.clear();channel->second.consumed=channel->second.queued; }
++    }
++}
+ size_t queuedSamples(uint32_t key) { const auto selected=backend_detail::invoke_result<&BackendApiV1::queued_samples>(size_t(0),key);if(selected.native)return selected.value; std::lock_guard<std::mutex> lock(mutex);auto i=channels.find(key);return i==channels.end()?0:i->second.pcm.size(); }
+ uint64_t consumed(uint32_t key) { const auto selected=backend_detail::invoke_result<&BackendApiV1::consumed>(uint64_t(0),key);if(selected.native)return selected.value; std::lock_guard<std::mutex> lock(mutex);tickLocked();auto i=channels.find(key);return i==channels.end()?0:i->second.consumed; }
+ void discard(uint32_t key) { if(backend_detail::invoke_void<&BackendApiV1::discard>(key))return; std::lock_guard<std::mutex> lock(mutex);auto i=channels.find(key);if(i!=channels.end()){i->second.pcm.clear();i->second.consumed=i->second.queued;} }
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/CriAudio.h
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/CriAudio.h
+@@ -22,6 +22,8 @@
+ // and do not drain it when the PS2RNA stop command arrives. paused=false: the game resumed
+ // the stream before that stop arrived.
+ void pauseNow(uint32_t voice, bool paused);
++// Another stream starts on this voice: drop the PCM a mid-stream pause kept for its resume.
++void discardHeld(uint32_t voice);
+ // Remove one destroyed RNA voice, including pending drain/playback state.
+ void release(uint32_t voice);
+ size_t queuedSamples(uint32_t key);
