@@ -72,6 +72,7 @@
     <Compile Include="../SpanishStrings.cs" Link="Shared/SpanishStrings.cs" />
     <Compile Include="../OverlayStrings.cs" Link="Shared/OverlayStrings.cs" />
     <Compile Include="../MenuTextures.cs" Link="Shared/MenuTextures.cs" />
+    <Compile Include="../MenuWords.cs" Link="Shared/MenuWords.cs" />
     <Compile Include="../GameFont.cs" Link="Shared/GameFont.cs" />
     <Compile Include="../GamePreviewAssets.cs" Link="Shared/GamePreviewAssets.cs" />
     <Compile Include="../GamePreviewAnimation.cs" Link="Shared/GamePreviewAnimation.cs" />

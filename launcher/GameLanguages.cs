@@ -38,7 +38,7 @@ public static class GameLanguages {
     internal const string CoopCapability = "[GAME-LANGUAGE-1]";
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 13; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 14; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
                           string TableSuffix, string[] Fonts, CalloutTexts.Edition Callouts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
@@ -237,7 +237,7 @@ public static class GameLanguages {
                        merge.Untranslated);
         }
         if (MenuTextures.IsTexture(name))
-            return new(MenuTextures.Take(us, pal), 0, 0);
+            return new(MenuTextures.Take(name, us, pal), 0, 0);
         var file = new ItemMerge(us, 0, 0);
         void Add(ItemMerge part) => file =
             new(part.Data, file.Translated + part.Translated, file.Untranslated + part.Untranslated);

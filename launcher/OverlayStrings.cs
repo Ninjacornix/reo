@@ -146,7 +146,19 @@ internal static class OverlayStrings {
                     ],
                     [new(0x21B50, MilesPerKilometer, One)],
                     // Scenario, character and difficulty selection.
-                    [new(0x1F61C, 0x21E6C, 1060, 1)], [TypeHelp(0x1FD44)]),
+                    [new(0x1F61C, 0x21E6C, 1060, 1)],
+                    [
+                        TypeHelp(0x1FD44),
+                        // Title screen: the words that MenuWords.cs puts in its texture.
+                        ..Title(0x1F240, (256, 256, 128, 20, 0, 432), (286, 256, 68, 20, 0, 432)),
+                        ..Title(0x1F254, (244, 280, 152, 20, 0, 452), (250, 280, 140, 20, 0, 452)),
+                        ..Title(0x1F268, (252, 304, 136, 20, 256, 456), (261, 304, 118, 20, 256, 456)),
+                        ..Title(0x1F27C, (236, 328, 168, 20, 256, 384), (226, 328, 188, 20, 256, 384)),
+                        ..Title(0x1F290, (278, 352, 84, 20, 156, 452), (270, 352, 100, 20, 156, 452)),
+                        ..Title(0x1F2B8, (270, 280, 108, 20, 256, 476), (263, 280, 114, 20, 256, 434)),
+                        ..Title(0x1F2CC, (280, 304, 88, 20, 364, 476), (277, 304, 86, 20, 364, 476)),
+                        ..Title(0x1F2F4, (212, 320, 220, 20, 0, 492), (201, 320, 238, 20, 0, 492), 19)
+                    ]),
                 new("BIN/2.DAT", 3, 0x570000, 0x198540,
                     [
                         new(0x19D4D8, 0x1061C4, 1), new(0x1C3AB0, 0x106450, 8),
@@ -244,7 +256,20 @@ internal static class OverlayStrings {
                         // All but the title of the event list, which the PAL edition leaves empty.
                         new(0x269C8, 0x267E8, 270, 2), new(0x26E14, 0x26C34, 475, 2),
                         new(0x27594, 0x273B4, 415, 2)
-                    ], [TypeHelp(0x27118)]),
+                    ], [
+                        TypeHelp(0x27118),
+                        // Title screen.
+                        ..Title(0x26624, (244, 276, 152, 20, 0, 452), (247, 276, 146, 20, 0, 452)),
+                        ..Title(0x26638, (252, 296, 136, 20, 256, 456), (259, 296, 122, 20, 256, 456)),
+                        ..Title(0x2664C, (236, 316, 168, 20, 256, 384), (223, 316, 193, 20, 256, 384)),
+                        ..Title(0x26660, (278, 336, 84, 20, 156, 452), (268, 336, 104, 20, 152, 452)),
+                        ..Title(0x26688, (264, 256, 112, 20, 256, 476), (237, 256, 165, 20, 256, 476)),
+                        ..Title(0x2669C, (260, 276, 108, 20, 368, 476), (260, 276, 119, 20, 256, 434)),
+                        ..Title(0x266B0, (244, 316, 152, 20, 0, 472), (226, 317, 187, 17, 0, 384)),
+                        ..Title(0x266C4, (212, 320, 220, 20, 0, 492), (250, 320, 140, 20, 0, 492), 19),
+                        ..Title(0x266D8, (252, 276, 136, 20, 256, 456), (259, 276, 122, 20, 256, 456)),
+                        ..Title(0x266EC, (244, 296, 152, 20, 0, 472), (226, 297, 187, 17, 0, 384))
+                    ]),
                 new("BIN/2.DAT", 3, 0x58D000, 0x1D67C0, [], [new(0x217778, 0xA60)], [], [], [],
                     [
                         // All but the cross and the circle, which trade their numbers in the PAL
@@ -288,6 +313,18 @@ internal static class OverlayStrings {
 
     // "Select A Type": the PAL table cuts the button out of the sprite.
     static Place TypeHelp(int us) => new(us, (0, 440), (8, 440));
+
+    // A word of the title screen: its place, its size and the two corners of its rectangle in the
+    // texture. All of them are centered.
+    static IEnumerable<Place> Title(int us, (int X, int Y, int Width, int Height, int U, int V) from,
+                                    (int X, int Y, int Width, int Height, int U, int V) to,
+                                    int? lines = null) {
+        yield return new(us, (from.X, from.Y), (to.X, to.Y));
+        yield return new(us + 4, (from.Width, from.Height), (to.Width, to.Height));
+        yield return new(us + 12, (from.U, from.V), (to.U, to.V));
+        yield return new(us + 16, (from.U + from.Width, from.V + (lines ?? from.Height)),
+                         (to.U + to.Width, to.V + (lines ?? to.Height)));
+    }
 
     // "OK" and "EXIT(SAVE)" in the File #1 results. The PAL table cuts the edge of the first one, and
     // the US button is narrower than the PAL one, so only the word is taken from the texture.
@@ -440,6 +477,68 @@ internal static class OverlayStrings {
                     output.Add(output[^ distance]);
             }
         }
+    }
+
+    // The same format, for files that change. The length is always even.
+    internal static byte[] Pack(byte[] data) {
+        const int Window = 0x7FF, Longest = 0x7FFF, Tries = 64;
+        int size = data.Length / 2;
+        int Item(int at) => BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(2 * at));
+        var output = new List<byte>(data.Length / 2);
+        void Write(int value) {
+            output.Add((byte)value);
+            output.Add((byte)(value >> 8));
+        }
+        int control = 0, bit = 0;
+        void Start(bool copy) {
+            if (bit == 0) {
+                control = output.Count;
+                Write(0);
+                bit = 16;
+            }
+            bit--;
+            if (copy)
+                output[control + bit / 8] |= (byte)(1 << bit % 8);
+        }
+        // Earlier places with the same two items, the latest one first.
+        var latest = new Dictionary<int, int>();
+        var previous = new int[size];
+        int Pair(int at) => Item(at) | Item(at + 1) << 16;
+        for (int at = 0; at < size;) {
+            int count = 1, distance = 0;
+            if (at + 1 < size) {
+                int earlier = latest.GetValueOrDefault(Pair(at), -1);
+                for (int i = 0; i < Tries && earlier >= 0 && at - earlier <= Window; i++) {
+                    int length = 2;
+                    while (length < Longest && at + length < size &&
+                           Item(earlier + length) == Item(at + length))
+                        length++;
+                    if (length > count)
+                        (count, distance) = (length, at - earlier);
+                    earlier = previous[earlier];
+                }
+            }
+            Start(distance > 0);
+            if (distance == 0)
+                Write(Item(at));
+            else if (count < 32)
+                Write(count << 11 | distance);
+            else {
+                Write(distance);
+                Write(count);
+            }
+            for (int end = at + count; at < end; at++) {
+                if (at + 1 >= size)
+                    continue;
+                previous[at] = latest.GetValueOrDefault(Pair(at), -1);
+                latest[Pair(at)] = at;
+            }
+        }
+        // The games stop at a copy of no items.
+        Start(true);
+        Write(0);
+        Write(0);
+        return output.ToArray();
     }
 
     internal static void Validate(IReadOnlyList<OverlayText> texts) {

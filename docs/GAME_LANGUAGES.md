@@ -7,8 +7,9 @@ Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene te
 inventory and special items, the documents of the FILE screen, the names on the map, the messages
 shown while a scene loads, the events of each scenario, the notices of unlocked extras, the File #2
 collection, part of the lines that characters say during play, most of the prompts and menus
-stored in the executable and in its code overlays, and the words drawn in the textures of the status
-screen, the map, the scenario, character and difficulty selection, and the results. Everything else stays in English.
+stored in the executable and in its code overlays, and the words drawn in the textures of the title
+screen, the loading screen, the status screen, the map, the scenario, character and difficulty
+selection, and the results. Everything else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -163,6 +164,15 @@ packs cannot change. In English nothing is added to any plan.
 - The File #1 results keep the US "EXIT(SAVE)" button, and "YOU DIED" and "ATTENTION!" are centered, which the
   PAL edition does not do. In the online results of File #2, one sprite that the PAL edition never draws holds
   the frame of the health and status label, because the US table has no free row.
+- The title screen uses `demo_com.tex`, and its PAL files cannot take the place of the US ones. File #1
+  leaves out some pictures and the online entry, and File #2 has its words over a
+  background that the US game draws. `MenuWords.cs` keeps the US file and changes only the words: it copies
+  them from the PAL texture, with the closest colors of the US palette, and packs the file again. Some take
+  the place of Japanese words and a copyright line that the US games do not draw. The loading picture and
+  the File #2 event list are the PAL ones, whole.
+- "JUGAR ONLINE" in File #1 is put together from letters of the other words, with the wording of File #2,
+  because the PAL File #1 has no online mode. File #2 says "DATOS PERSONAJE" like File #1:
+  "ESTADÍSTICAS PERSONAJE" is wider than the free part of the texture. The sprites are centered like the US ones.
 - The cross and circle sprites have their numbers traded in the PAL File #2, so that game keeps the US
   ones; otherwise every menu would show the wrong button.
 - The PAL games center the three tabs of the status screen with code of their own. Their results for
@@ -173,7 +183,10 @@ packs cannot change. In English nothing is added to any plan.
 - These texts stay in English:
   - names, scenario titles and everything else that the PAL edition also keeps in English;
   - hard disk messages and online menus and records, which the PAL discs do not have;
-  - words drawn in other textures, like the main menu and the loading screen;
+  - words drawn in other textures, like the File #1 violence notice, which the PAL disc has without its
+    text, and the tabs of the collection;
+  - "HDD INSTALL" in the title screen, which needs the hard disk of the console;
+  - "Demonstration" in File #1, which is part of its videos;
   - in the File #1 results, "SP ITEM", "DEAD", "PLAY DATA" and the headings of the online pages, which are in
     English in the PAL texture too;
   - in File #1, "No key goals have been completed.", "Select LOAD GAME to continue game next time." and where

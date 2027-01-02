@@ -984,23 +984,133 @@ internal static class GameLanguageTests {
         check(MenuTextures.IsTexture("romdata_usa.afs/cockpit.tex") &&
                   MenuTextures.IsTexture("romdata_usa.afs/select.tex") &&
                   MenuTextures.IsTexture("romdata_usa.afs/result.tex") &&
+                  MenuTextures.IsTexture("romdata_usa.afs/demo_com.tex") &&
                   !MenuTextures.IsTexture("romdata_usa.afs/esrb.tm2"),
               "Only the textures with Spanish sprites are replaced");
+        static byte[] Take(byte[] us, byte[]? pal) =>
+            MenuTextures.Take("romdata_usa.afs/select.tex", us, pal);
         byte[] us = Atlas(1), pal = Atlas(2);
-        check(MenuTextures.Take(us, pal) == pal, "The PAL texture is used as it is");
-        check(Rejects(() => MenuTextures.Take(us, Atlas(2, 0x110)), "layout") &&
-                  Rejects(() => MenuTextures.Take(us, pal[..^ 4]), "damaged") &&
-                  Rejects(() => MenuTextures.Take(us, null), "missing"),
+        check(Take(us, pal) == pal, "The PAL texture is used as it is");
+        check(Rejects(() => Take(us, Atlas(2, 0x110)), "layout") &&
+                  Rejects(() => Take(us, pal[..^ 4]), "damaged") &&
+                  Rejects(() => Take(us, null), "missing"),
               "A PAL texture with another layout is refused");
         byte[] results = Atlas(1, 0x45840), moved = Atlas(2, 0x45900);
-        check(MenuTextures.Take(results, moved) == moved &&
-                  Rejects(() => MenuTextures.Take(results, results), "layout"),
+        check(Take(results, moved) == moved &&
+                  Rejects(() => Take(results, results), "layout"),
               "The last texture of the File #1 results is where the PAL game has it");
         byte[] usPack = Momo(us, us), palPack = Momo(us, pal);
-        check(MenuTextures.Take(usPack, palPack) == palPack, "Packed textures are used as they are");
-        check(Rejects(() => MenuTextures.Take(usPack, Momo(pal)), "layout") &&
-                  Rejects(() => MenuTextures.Take(usPack, Momo(us, Atlas(2, 0x110))), "layout"),
+        check(Take(usPack, palPack) == palPack, "Packed textures are used as they are");
+        check(Rejects(() => Take(usPack, Momo(pal)), "layout") &&
+                  Rejects(() => Take(usPack, Momo(us, Atlas(2, 0x110))), "layout"),
               "A PAL package with other textures is refused");
+        foreach (string game in (string[])["file1", "file2"])
+            TitleScreen(check, game);
+        byte[] mixed = [..Enumerable.Range(0, 9000).SelectMany(
+                            i => (byte[])[(byte)(i * i / 7), (byte)(i % 90)]),
+                        ..new byte[150000]];
+        check(new[] { [], [7, 1], mixed }.All(
+                  data => OverlayStrings.Expand(OverlayStrings.Pack(data)).SequenceEqual(data)) &&
+                  OverlayStrings.Pack(mixed) is var small && small.Length < mixed.Length / 8 &&
+                  small[^ 4..].All(value => value == 0),
+              "A changed file is packed again, with the end that the games expect");
+    }
+    // The pictures of the title screen. Every picture has one color per index, and the PAL ones have
+    // the colors in the opposite order.
+    static byte[] TitleFile(string game, bool pal) {
+        static byte[] Picture(int width, int height, bool pal) {
+            var data = new byte[0x100 + width * height + 1024];
+            "TIM2"u8.CopyTo(data);
+            data[5] = 1;
+            data[0x8C] = 0x80;
+            data[0x8F] = 1;
+            data[0x93] = 5;
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x94), (ushort)width);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x96), (ushort)height);
+            for (int i = 0; i < width * height; i++)
+                data[0x100 + i] = (byte)(pal ? 1 + (i % width + i / width) % 200 : 255);
+            for (int i = 0; i < 256; i++) {
+                int color = pal ? 255 - i : i,
+                    stored = i & ~0x18 | (i & 8) << 1 | (i & 0x10) >> 1,
+                    at = 0x100 + width * height + 4 * stored;
+                data[at] = (byte)color;
+                data[at + 3] = (byte)(color == 0 ? 0 : 128);
+            }
+            return data;
+        }
+        var edition = MenuWords.For(game);
+        var pictures = edition.Whole.Select(whole => pal ? whole.Pal : whole.Us)
+                           .Concat(pal ? edition.Words.SelectMany(word => word.Slices)
+                                             .Select(slice => slice.From)
+                                       : edition.Words.Select(word => word.To))
+                           .Distinct()
+                           .ToList();
+        if (game == "file2")
+            return Momo([..Enumerable.Range(0, 13).Select(
+                member => pictures.Find(picture => picture.Member == member) is {} found
+                              ? OverlayStrings.Pack(Picture(found.Width, found.Height, pal))
+                              : Atlas(1))]);
+        var file = new byte[pictures.Max(picture =>
+                                picture.At + 0x100 + picture.Width * picture.Height + 1024)];
+        foreach (var picture in pictures)
+            Picture(picture.Width, picture.Height, pal).CopyTo(file, picture.At);
+        return OverlayStrings.Pack(file);
+    }
+    static void TitleScreen(Action<bool, string> check, string game) {
+        byte[] us = TitleFile(game, false), pal = TitleFile(game, true),
+               drawn = MenuTextures.Take("romdata_usa.afs/demo_com.tex", us, pal);
+        var edition = MenuWords.For(game);
+        static byte[] Data(byte[] file, MenuWords.Picture picture) {
+            var (start, size) =
+                picture.Member < 0 ? (0, file.Length) : MomoPackage.Member(file, picture.Member);
+            return OverlayStrings.Expand(file[start..(start + size)])
+                .AsSpan(picture.At, 0x100 + picture.Width * picture.Height + 1024)
+                .ToArray();
+        }
+        var (to, from) = edition.Whole[0];
+        check(Data(drawn, to).SequenceEqual(Data(pal, from)),
+              game + " shows the PAL loading picture or event list");
+        bool right = true;
+        foreach (var picture in edition.Words.GroupBy(word => word.To)) {
+            var expected = Data(us, picture.Key);
+            foreach (var word in picture) {
+                for (int y = 0; y < word.Height; y++)
+                    expected.AsSpan(0x100 + (word.Y + y) * picture.Key.Width + word.X, word.Cleared)
+                        .Clear();
+                int x = word.X;
+                foreach (var slice in word.Slices) {
+                    for (int y = 0; y < slice.Height; y++)
+                        for (int i = 0; i < slice.Width; i++)
+                            // The same color has the opposite index.
+                            expected[0x100 + (word.Y + slice.Down + y) * picture.Key.Width + x + i] =
+                                (byte)(255 - (1 + (slice.X + i + slice.Y + y) % 200));
+                    x += slice.Width;
+                }
+                right &= x == word.X + word.Width;
+            }
+            right &= Data(drawn, picture.Key).SequenceEqual(expected);
+        }
+        check(right, game + " draws the Spanish words in the US title screen and nothing else");
+        // Every rectangle of a sprite is one of those words.
+        var places = OverlayStrings.For(game).Overlays[0].Places;
+        int first = game == "file1" ? 0x1F240 : 0x26610, last = game == "file1" ? 0x1F308 : 0x26700;
+        var rows = places.Where(place => place.Us >= first && place.Us < last)
+                       .GroupBy(place => (place.Us - first) / 20)
+                       .Select(row => row.ToArray())
+                       .ToList();
+        check(rows.Count == (game == "file1" ? 8 : 10) &&
+                  rows.All(row => edition.Words.Any(
+                               word => (word.X, word.Y) == row[2].Replacement &&
+                                       (word.X + word.Width, word.Y + word.Height) ==
+                                           row[3].Replacement &&
+                                       word.Width == row[1].Replacement.Item1 &&
+                                       Math.Abs(2 * row[0].Replacement.Item1 + word.Width - 640) <= 3)),
+              game + " finds each word of the title screen, centered");
+        check(Rejects(() => MenuTextures.Take("romdata_usa.afs/demo_com.tex", us,
+                                              game == "file1" ? Atlas(1) : Momo(us)), "") &&
+                  Rejects(() => MenuTextures.Take("romdata_usa.afs/demo_com.tex", us, null),
+                          "missing"),
+              game + " refuses a PAL title screen with another layout");
     }
     static ImportedLanguage
     Language(List<ExecutableStringReplacement> strings) => new("", 0, 0, 0, true, [], strings, [], []);
@@ -1038,6 +1148,7 @@ internal static class GameLanguageTests {
             "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", "NETBIO00.DAT/1/5", ..loose,
             "NETBIO00.DAT/2/0", "NETBIO00.DAT/2/1", "NETBIO00.DAT/2/2", "NETBIO00.DAT/2/3",
             "NETBIO00.DAT/2/4", "NETBIO00.DAT/2/5", "NETBIO00.DAT/2/6",
+            "NETBIO00.DAT/2/7",
             ..collection
         ]) && layer.All(file => Path.IsPathFullyQualified(file.File) &&
                                 file.Size == new FileInfo(file.File).Length &&
@@ -1104,16 +1215,17 @@ internal static class GameLanguageTests {
                  Afs((textFont, SyntheticFont()), ("d20go04.bin", SyntheticFont()),
                      ("evelist.dat", usEvents), ("newfact.dat", usNotices),
                      ("cockpit.tex", usAtlas), ("select.tex", usSelect),
-                     ("result.tex", usResult))),
+                     ("result.tex", usResult), ("demo_com.tex", TitleFile(game, false)))),
                 ("rfff.afs",
                  Afs((game == "file2" ? "gallery.dat" : "other.dat", UsCollection)))));
         (string, byte[])[] palRecords =
             game == "file1" ? [("evlist_s.dat", palEvents), ("nwfact_s.dat", palNotices),
                                ("cockpit_s.tex", palAtlas), ("select_s.tex", palSelect),
-                               ("result_s.tex", palResult)]
+                               ("result_s.tex", palResult), ("demo_com_s.tex", TitleFile(game, true))]
                             : [("evelist_spa.dat", palEvents), ("newfact_spa.dat", palNotices),
                                ("cockpit_spa.tex", palAtlas), ("select_spa.tex", palSelect),
-                               ("result_spa.tex", palResult)];
+                               ("result_spa.tex", palResult),
+                               ("demo_com_spa.tex", TitleFile(game, true))];
         string english = game == "file1" ? "_e" : "_en", spanish = game == "file1" ? "_s" : "_sp";
         byte[] palArchive =
             Afs(("r001.afs", Afs(($"spm010000{english}.bin", TextTables.Write([Slot(0, "Go!")])),
@@ -1141,7 +1253,7 @@ internal static class GameLanguageTests {
         var imported = Ensure(iso);
         check(!imported.Reused && imported.Translated == (game == "file1" ? 11 : 18) &&
                   imported.Untranslated == (game == "file1" ? 3 : 4) &&
-                  imported.Tables == (game == "file1" ? 12 : 10),
+                  imported.Tables == (game == "file1" ? 13 : 11),
               game + " imports the tables the PAL disc translates");
         byte[] Cached(string name) =>
             File.ReadAllBytes(Path.Combine(imported.Root, "r001.afs", name));
