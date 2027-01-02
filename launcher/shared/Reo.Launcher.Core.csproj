@@ -60,6 +60,16 @@
     <Compile Include="../UpdateWorker.cs" Link="Shared/UpdateWorker.cs" />
     <Compile Include="../BackgroundVideoTool.cs" Link="Shared/BackgroundVideoTool.cs" />
     <Compile Include="../BackgroundVideos.cs" Link="Shared/BackgroundVideos.cs" />
+    <Compile Include="../TextTables.cs" Link="Shared/TextTables.cs" />
+    <Compile Include="../ItemTexts.cs" Link="Shared/ItemTexts.cs" />
+    <Compile Include="../DocumentTexts.cs" Link="Shared/DocumentTexts.cs" />
+    <Compile Include="../PlaceTexts.cs" Link="Shared/PlaceTexts.cs" />
+    <Compile Include="../RecordTexts.cs" Link="Shared/RecordTexts.cs" />
+    <Compile Include="../CalloutTexts.cs" Link="Shared/CalloutTexts.cs" />
+    <Compile Include="../MomoPackage.cs" Link="Shared/MomoPackage.cs" />
+    <Compile Include="../GameLanguages.cs" Link="Shared/GameLanguages.cs" />
+    <Compile Include="../SpanishFont.cs" Link="Shared/SpanishFont.cs" />
+    <Compile Include="../SpanishStrings.cs" Link="Shared/SpanishStrings.cs" />
     <Compile Include="../GameFont.cs" Link="Shared/GameFont.cs" />
     <Compile Include="../GamePreviewAssets.cs" Link="Shared/GamePreviewAssets.cs" />
     <Compile Include="../GamePreviewAnimation.cs" Link="Shared/GamePreviewAnimation.cs" />
