@@ -19,6 +19,7 @@ internal static class GameLanguageTests {
         Places(check);
         PlacePackages(check);
         Records(check);
+        Callouts(check);
         Fonts(check);
         Strings(check);
         Pointers(check);
@@ -543,6 +544,84 @@ internal static class GameLanguageTests {
               "record files that are damaged or have another layout are rejected");
     }
 
+    // "HTGN", an offset to the table of 6000 selections, and a 20-byte record per used selection.
+    static byte[] CueFile(params(int Selection, int Text)[] cues) {
+        const int table = 24, selections = 6000, record = 20;
+        var data = new byte[table + selections * 4 + cues.Length * record];
+        "HTGN"u8.CopyTo(data);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(16), table);
+        for (int i = 0; i < cues.Length; i++) {
+            int at = table + selections * 4 + i * record;
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(table + cues[i].Selection * 4), at);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(at + 2), (ushort)cues[i].Text);
+        }
+        return data;
+    }
+
+    static void Callouts(Action<bool, string> check) {
+        byte[] cues = CueFile((3, 7), (5999, 2));
+        BinaryPrimitives.WriteUInt32LittleEndian(cues.AsSpan(24 + 4 * 9), 0xFFFFFFFF);
+        check(CalloutTexts.Cues(cues).SequenceEqual([(3, 7), (5999, 2)]) &&
+                  CalloutTexts.Cues([]).Count == 0,
+              "Cues map each used selection to its text and skip sentinels");
+        check(Rejects(() => CalloutTexts.Cues("HTGN\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"u8.ToArray())),
+              "Truncated cue files are rejected");
+
+        List<TextSlot> repeated = [Slot(1, "Go!"), Slot(2, "Stop"), Slot(3, "Go!", "Stop")];
+        byte[] shared = TextTables.Write(repeated, 0x5C00, true);
+        check(shared.Length == TextTables.Write(repeated).Length - 10 &&
+                  TextTables.Read(shared).Zip(repeated).All(
+                      p => p.First.Lines.SequenceEqual(p.Second.Lines) &&
+                           p.First.Effects.SequenceEqual(p.Second.Effects)),
+              "Callout tables write each repeated line once");
+        check(TextTables.Write(repeated, shared.Length, true).Length == shared.Length &&
+                  Rejects(() => TextTables.Write(repeated, shared.Length - 1, true)),
+              "Callout tables that would overwrite the next character are rejected");
+
+        // The PAL disc has fewer callouts, in another order.
+        const string first = "r001.afs/spm010000.bin", second = "r001.afs/spm010100.bin",
+                     other = "r001.afs/spm010001.bin";
+        byte[] Table(params string[] lines) =>
+            TextTables.Write(lines.Select((line, i) => Slot((byte)i, line)).ToList());
+        var us = new Dictionary<string, byte[]> {
+            [first] = Table("<p1>Go!\n", "<p1>Stop!\n", "<p1>Thank you.\n"),
+            ["r001.afs/sp010000.bin"] = CueFile((5, 0), (6, 1)),
+            [second] = Table("<p1>GO\n", "<p1>Thank you.\n", "<p1>...\n"),
+            [other] = Table("<p1>Go!\n")
+        };
+        var pal = new Dictionary<string, byte[]> {
+            ["r001.afs/spm010000_e.bin"] = Table("Thank you.", "Go!", "Wait!", "Go!", "Go!"),
+            ["r001.afs/sp010000_e.bin"] = CueFile((1, 0), (5, 1), (6, 2), (7, 3), (8, 4), (9, 90)),
+            ["r001.afs/spm010000_s.bin"] =
+                Table("Gracias.", "¡Vamos!", "¡Espera!", "Venga", "Venga"),
+            ["r001.afs/sp010000_s.bin"] = CueFile((1, 0), (5, 1), (6, 2), (7, 3), (8, 4), (9, 0))
+        };
+        var callouts =
+            new CalloutTexts(new("_e", "_s", 0x5C00), us.Keys, us.GetValueOrDefault,
+                             pal.GetValueOrDefault);
+        string[] Lines(string name) => TextTables.Read(callouts.Merge(name, us[name]).Data)
+                                           .Select(slot => slot.Lines.Single())
+                                           .ToArray();
+        var merge = callouts.Merge(first, us[first]);
+        check(Lines(first).SequenceEqual(
+                  ["<p1>\u00CFVamos!\n", "<p1>Stop!\n", "<p1>Gracias.\n"]) &&
+                  merge is { Translated: 2, Untranslated: 1 } &&
+                  TextTables.Read(merge.Data).Select(slot => slot.Effects[0]).SequenceEqual(
+                      new byte[] { 0, 1, 2 }),
+              "Callouts pair by cue and English text, then by phrase, and keep the US slots");
+        check(Lines(second).SequenceEqual(["<p1>Venga\n", "<p1>Gracias.\n", "<p1>...\n"]),
+              "A phrase takes the character's most frequent translation in any section");
+        check(callouts.Merge(other, us[other]).Data == us[other],
+              "Phrases of another character are not used and the US table stays");
+        check(CalloutTexts.IsCallout(first) && !CalloutTexts.IsCallout("r001.afs/sp010000.bin") &&
+                  CalloutTexts.IsCue("r001.afs/sp010000.bin") && !CalloutTexts.IsCue(first) &&
+                  CalloutTexts.Sources(new("_e", "_s", 0), first)
+                      .Order()
+                      .SequenceEqual(pal.Keys.Order()) &&
+                  CalloutTexts.CueFile(first) == "r001.afs/sp010000.bin",
+              "Callouts come from the English and Spanish files of the same bank");
+    }
+
     static void Fonts(Action<bool, string> check) {
         byte[] font = SyntheticFont(), original = font.ToArray();
         // Expected values come from a separate implementation of the same drawing.
@@ -759,10 +838,10 @@ internal static class GameLanguageTests {
         var index = AssetPaks.Index(data, game);
         var layer = AssetPaks.LanguageLayer(language, index, data, []);
         string[] loose =
-            game == "file1" ? ["NETBIO00.DAT/1/5", "NETBIO00.DAT/1/6", "NETBIO00.DAT/1/7"] : [],
+            game == "file1" ? ["NETBIO00.DAT/1/7", "NETBIO00.DAT/1/8", "NETBIO00.DAT/1/9"] : [],
                  collection = game == "file2" ? ["NETBIO00.DAT/3/0"] : [];
         check(layer.Select(file => file.Path).Order().SequenceEqual([
-            "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", ..loose,
+            "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", "NETBIO00.DAT/1/5", ..loose,
             "NETBIO00.DAT/2/0", "NETBIO00.DAT/2/1", "NETBIO00.DAT/2/2", "NETBIO00.DAT/2/3",
             ..collection
         ]) && layer.All(file => Path.IsPathFullyQualified(file.File) &&
@@ -804,7 +883,10 @@ internal static class GameLanguageTests {
         Directory.CreateDirectory(data);
         (string, byte[])[] room = [("r001u.bin", usRoom), ("dm001.bin", usScene),
                                    ("dm002.bin", untouched), ("r001j.bin", [2]),
-                                   (itemFile, usItems)];
+                                   (itemFile, usItems),
+                                   ("spm010000.bin",
+                                    TextTables.Write([Slot(5, "Go!\n"), Slot(6, "Wait")])),
+                                   ("sp010000.bin", CueFile((5, 0)))];
         if (game == "file1")
             room = [..room, ("file001e.dat", usFiles), ("map001e.dat", usMap),
                     ("dlmsg001.dat", usLoad)];
@@ -821,8 +903,14 @@ internal static class GameLanguageTests {
         (string, byte[])[] palRecords =
             game == "file1" ? [("evlist_s.dat", palEvents), ("nwfact_s.dat", palNotices)]
                             : [("evelist_spa.dat", palEvents), ("newfact_spa.dat", palNotices)];
+        string english = game == "file1" ? "_e" : "_en", spanish = game == "file1" ? "_s" : "_sp";
         byte[] palArchive =
-            Afs(("r001.afs", Afs(($"r001{suffix}.bin", palRoom), ("r001e.bin", [3]),
+            Afs(("r001.afs", Afs(($"spm010000{english}.bin", TextTables.Write([Slot(0, "Go!")])),
+                                 ($"sp010000{english}.bin", CueFile((5, 0))),
+                                 ($"spm010000{spanish}.bin",
+                                  TextTables.Write([Slot(0, "¡Vamos!")])),
+                                 ($"sp010000{spanish}.bin", CueFile((5, 0))),
+                                 ($"r001{suffix}.bin", palRoom), ("r001e.bin", [3]),
                                  ($"dm001{suffix}.bin", palScene), (palItemFile, palPackage))),
                 (game == "file1" ? "romdata_eur.afs" : "romdata_pal.afs", Afs(palRecords)),
                 ("rfff.afs", Afs(("gallery_spa.dat", PalCollection))));
@@ -837,9 +925,9 @@ internal static class GameLanguageTests {
                                                    LinesHex = ["ce5665723f"] }]));
 
         var imported = Ensure(iso);
-        check(!imported.Reused && imported.Translated == (game == "file1" ? 10 : 17) &&
-                  imported.Untranslated == (game == "file1" ? 2 : 3) &&
-                  imported.Tables == (game == "file1" ? 8 : 6),
+        check(!imported.Reused && imported.Translated == (game == "file1" ? 11 : 18) &&
+                  imported.Untranslated == (game == "file1" ? 3 : 4) &&
+                  imported.Tables == (game == "file1" ? 9 : 7),
               game + " imports the tables the PAL disc translates");
         byte[] Cached(string name) =>
             File.ReadAllBytes(Path.Combine(imported.Root, "r001.afs", name));
@@ -873,6 +961,10 @@ internal static class GameLanguageTests {
                                    : Record("rfff.afs", "gallery.dat", UsCollection,
                                             PalCollection)),
               game + " caches the events, notices and collection in Spanish");
+        check(Cached("spm010000.bin")
+                  .SequenceEqual(TextTables.Write(
+                      [new(["\u00CFVamos!\n"], Effects(5)), Slot(6, "Wait")])),
+              game + " caches the callouts of the characters in Spanish");
         check(!File.Exists(Path.Combine(imported.Root, "r001.afs", "dm002.bin")),
               game + " leaves untranslated tables to the US disc");
         check(new[] { textFont, "d20go04.bin" }.All(

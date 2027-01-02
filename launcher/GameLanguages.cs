@@ -28,9 +28,9 @@ public sealed record ImportedLanguage(string Root, int Tables, int Translated, i
 public static class GameLanguages {
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 8; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 9; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
-                          string TableSuffix, string[] Fonts);
+                          string TableSuffix, string[] Fonts, CalloutTexts.Edition Callouts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
     sealed record Receipt(int Format, string Language, string Game, string ElfSha256,
                           string DiscElfSha256, int Translated, int Untranslated,
@@ -47,11 +47,11 @@ public static class GameLanguages {
         "file1" => new(new("file1", "Outbreak: File #1", "SLES_515.89", "", ""),
                        "04351cac10215b199c94752b4b45a4207fe9b58cad55e8d38c5687515d5782d3",
                        "Required: Outbreak File #1, PAL (SLES-51589).", "s",
-                       ["s20le04.bin", "d20go04.bin"]),
+                       ["s20le04.bin", "d20go04.bin"], new("_e", "_s", 0x5C00)),
         "file2" => new(new("file2", "Outbreak: File #2", "SLES_533.19", "", ""),
                        "282f774bd0d89790ddfa81d0c6948594ada56bfabe10d4baa4f30a25da33f9f1",
                        "Required: Outbreak File #2, PAL (SLES-53319).", "_spa",
-                       ["d20le04.bin", "d20go04.bin"]),
+                       ["d20le04.bin", "d20go04.bin"], new("_en", "_sp", 0x8000)),
         _ => throw new ArgumentException("Unknown game", nameof(game))
     };
     public static string GameFolder(string game, string? home = null) =>
@@ -99,7 +99,8 @@ public static class GameLanguages {
     static bool IsText(string file) => UsTable.IsMatch(file) || ItemTexts.Source(file) != null ||
                                        DocumentTexts.Source(file) != null ||
                                        PlaceTexts.Source(file) != null ||
-                                       RecordTexts.IsRecord(file);
+                                       RecordTexts.IsRecord(file) ||
+                                       CalloutTexts.IsCallout(file);
 
     static ImportedLanguage Imported(string root, Receipt receipt, bool reused) =>
         new(root, receipt.Tables.Count, receipt.Translated, receipt.Untranslated, reused,
@@ -146,15 +147,19 @@ public static class GameLanguages {
         var entry = disc.Entries.SingleOrDefault(e => !e.Directory && e.Name == Archive) ??
                     throw new InvalidDataException("The PAL disc is incomplete: " + Archive +
                                                    " is missing. " + edition.Required);
-        Dictionary<string, SourceFile> us, pal, fonts;
-        using (var stream = File.OpenRead(Path.Combine(data, Archive))) us = Read(
-            stream, 0, stream.Length,
-            name => IsText(name) || edition.Fonts.Any(font => name == FontFolder + font), cancel);
-        fonts = us.Where(file => !IsText(file.Key)).ToDictionary();
-        us = us.Where(file => IsText(file.Key)).ToDictionary();
+        Dictionary<string, SourceFile> source, us, pal, fonts;
+        using (var stream = File.OpenRead(Path.Combine(data, Archive))) source =
+            Read(stream, 0, stream.Length,
+                 name => IsText(name) || CalloutTexts.IsCue(name) ||
+                         edition.Fonts.Any(font => name == FontFolder + font),
+                 cancel);
+        fonts = source.Where(file => edition.Fonts.Any(font => file.Key == FontFolder + font))
+                    .ToDictionary();
+        us = source.Where(file => IsText(file.Key)).ToDictionary();
         if (fonts.Count != edition.Fonts.Length)
             throw new InvalidDataException("The imported US game is missing its text fonts.");
-        var palNames = us.Keys.ToDictionary(name => name, name => {
+        var others = us.Keys.Where(name => !CalloutTexts.IsCallout(name));
+        var palNames = others.ToDictionary(name => name, name => {
             if ((ItemTexts.Source(name)?.File ?? DocumentTexts.Source(name)?.File ??
                  PlaceTexts.Source(name) ?? RecordTexts.Source(game, name)) is {} package)
                 return package;
@@ -162,7 +167,11 @@ public static class GameLanguages {
             return match.Groups["room"].Value + match.Groups["stem"].Value + edition.TableSuffix +
                    ".bin";
         });
-        var wanted = palNames.Values.ToHashSet();
+        var wanted =
+            palNames.Values
+                .Concat(us.Keys.Where(CalloutTexts.IsCallout)
+                            .SelectMany(name => CalloutTexts.Sources(edition.Callouts, name)))
+                .ToHashSet();
         using (var stream = File.OpenRead(iso)) pal =
             Read(stream, entry.Offset, entry.Length, wanted.Contains, cancel);
         Replacement Store(string name, SourceFile original, byte[] data) {
@@ -171,13 +180,19 @@ public static class GameLanguages {
             File.WriteAllBytes(output, data);
             return new(original.Path, name, Hash(original.Data), Hash(data));
         }
+        var callouts = new CalloutTexts(edition.Callouts, us.Keys,
+                                        name => source.GetValueOrDefault(name)?.Data,
+                                        name => pal.GetValueOrDefault(name)?.Data);
         var tables = new List<Replacement>();
         var counted = new HashSet<string>();
         int translated = 0, untranslated = 0;
         foreach (var (name, original) in us) {
             cancel.ThrowIfCancellationRequested();
-            var (spanish, added, missing) = Translate(
-                name, original.Data, pal.GetValueOrDefault(palNames[name])?.Data, counted);
+            var (spanish, added, missing) =
+                CalloutTexts.IsCallout(name)
+                    ? callouts.Merge(name, original.Data)
+                    : Translate(name, original.Data, pal.GetValueOrDefault(palNames[name])?.Data,
+                                counted);
             translated += added;
             untranslated += missing;
             if (!spanish.AsSpan().SequenceEqual(original.Data))

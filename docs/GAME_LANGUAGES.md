@@ -6,8 +6,8 @@ from the player's own PAL disc and keep it in its storage folder. No game text i
 Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`),
 inventory and special items, the documents of the FILE screen, the names on the map, the messages
 shown while a scene loads, the events of each scenario, the notices of unlocked extras, the File #2
-collection, and part of the prompts and menus stored in the executable. Everything else stays in
-English.
+collection, part of the lines that characters say during play, and part of the prompts and menus
+stored in the executable. Everything else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -26,7 +26,7 @@ files without reading the disc.
 
 ## Stored files
 
-`game-languages/<game>/es/` holds the tables, the item, document, map, loading message, event, notice and collection files, the two text fonts and `language.json`. For each file
+`game-languages/<game>/es/` holds the tables, the item, document, map, loading message, event, notice, collection and character line files, the two text fonts and `language.json`. For each file
 the receipt lists the index path in the US archive (the same paths as
 [asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
 holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
@@ -87,6 +87,16 @@ message as the pack has it. In English nothing is added to either plan.
 
   The PAL edition of File #2 keeps the scenario names, the movie titles and the names of the creatures in
   English. The File #1 notices use the Spanish scenario names, while the menus show the US ones.
+- The lines that characters say during play are in `spmSSVVCC.bin` (scenario, section, character), and the
+  cues of `spSSVVCC.bin` choose one by its slot. The PAL discs have fewer lines, in another order, so
+  `CalloutTexts.cs` keeps the US slots and cues and looks for the Spanish text of each slot: first the
+  same cue, when its English text is the same on both discs, and then the same English phrase said by the
+  same character in any section. The rest stays in English, so both languages appear together: 25,472 of
+  81,118 lines are in Spanish in File #1 and 44,550 of 182,810 in File #2, counting the repeated ones.
+- The US games reserve 23,552 bytes (File #1) and 32,768 (File #2) for the lines of each character. File #1
+  does not check the size, and seven US files are already longer, so the next character overwrites their
+  end. The translated files write repeated lines once, which makes all of them fit; a longer one stops the
+  import.
 - File #2 units follow the PAL edition: `times` and `seconds` use short Spanish forms, and the
   distance in the character log is shown in kilometers. The US game multiplies it by 0.62 to get
   miles; `reo_distance_units.h` removes that step when the label is `km`. Older game builds keep the

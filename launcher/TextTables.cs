@@ -9,8 +9,9 @@ namespace Outbreak.Launcher;
 internal sealed record TextSlot(string[] Lines, byte[] Effects, int MissingLines = 0);
 internal sealed record TextMerge(List<TextSlot> Slots, int Translated, int Untranslated);
 
-// Room (rNNNu.bin) and scene (dmNNN.bin) text: a u32 offset to the effects, a (line list, line
-// count) pair per slot, the line pointers, the NUL-terminated texts and 16 effect bytes per slot.
+// Room (rNNNu.bin), scene (dmNNN.bin) and callout (spmNNNNNN.bin) text: a u32 offset to the
+// effects, a (line list, line count) pair per slot, the line pointers, the NUL-terminated texts and
+// 16 effect bytes per slot.
 internal static class TextTables {
     const int EffectSize = 16;
     const int MaximumSize = 0x10000; // the game's text buffer
@@ -82,15 +83,23 @@ internal static class TextTables {
         return slots;
     }
 
-    internal static byte[] Write(List<TextSlot> slots) {
+    // share writes repeated lines once, for tables that would not fit otherwise.
+    internal static byte[] Write(List<TextSlot> slots, int maximum = MaximumSize,
+                                 bool share = false) {
         int lists = 4 + 8 * slots.Count, texts = lists + 4 * slots.Sum(slot => slot.Lines.Length);
         var descriptors = new List<int>();
         var pointers = new List<int>();
         var body = new List<byte>();
+        var written = new Dictionary<string, int>();
         foreach (var slot in slots) {
             descriptors.Add(lists + 4 * pointers.Count);
             descriptors.Add(slot.Lines.Length + slot.MissingLines);
             foreach (string line in slot.Lines) {
+                if (share && written.TryGetValue(line, out int earlier)) {
+                    pointers.Add(earlier);
+                    continue;
+                }
+                written[line] = texts + body.Count;
                 pointers.Add(texts + body.Count);
                 body.AddRange(Encoding.Latin1.GetBytes(line));
                 body.Add(0);
@@ -106,19 +115,21 @@ internal static class TextTables {
         writer.Write(body.ToArray());
         foreach (var slot in slots)
             writer.Write(slot.Effects);
-        if (stream.Length > MaximumSize)
+        if (stream.Length > maximum)
             throw new InvalidDataException(
-                $"A translated text table needs {stream.Length} bytes; the game reserves {MaximumSize}.");
+                $"A translated text table needs {stream.Length} bytes; the game reserves {maximum}.");
         return stream.ToArray();
     }
 
     // The game addresses text by slot number, so the US slots, their order and effects stay.
-    internal static TextMerge Merge(List<TextSlot> us, List<TextSlot> pal) {
+    internal static TextMerge Merge(List<TextSlot> us, List<TextSlot> pal) =>
+        Merge(us, i => i < pal.Count ? pal[i] : null);
+    internal static TextMerge Merge(List<TextSlot> us, Func<int, TextSlot?> pal) {
         var slots = new List<TextSlot>(us.Count);
         int translated = 0, untranslated = 0;
         for (int i = 0; i < us.Count; i++) {
-            if (us[i].Lines.Length > 0 && i < pal.Count && Spanish(pal[i])) {
-                slots.Add(new(pal[i].Lines.Select(line => LikeUs(line, us[i].Lines[0])).ToArray(),
+            if (us[i].Lines.Length > 0 && pal(i) is {} spanish && Spanish(spanish)) {
+                slots.Add(new(spanish.Lines.Select(line => LikeUs(line, us[i].Lines[0])).ToArray(),
                               us[i].Effects));
                 translated++;
                 continue;
@@ -130,10 +141,11 @@ internal static class TextTables {
         return new(slots, translated, untranslated);
     }
 
+    internal static string WithoutTags(string line) => Tag.Replace(line, "");
     static bool HasText(TextSlot slot) =>
-        slot.Lines.Any(line => Tag.Replace(line, "").Trim(Whitespace).Length > 0);
+        slot.Lines.Any(line => WithoutTags(line).Trim(Whitespace).Length > 0);
     // The PAL discs leave some slots in Japanese.
-    static bool Spanish(TextSlot slot) =>
+    internal static bool Spanish(TextSlot slot) =>
         HasText(slot) && slot.Lines.All(line => Decode(line).All(c => c < '\u3000'));
     static string LikeUs(string line, string us) {
         string prefix = PositionTag.IsMatch(line) ? "" : PositionTag.Match(us).Value;
