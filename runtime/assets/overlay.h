@@ -52,6 +52,7 @@ class PlanReader {
 struct MountedArchive { VirtualFile file; uint32_t lba; };
 class Overlay {
     std::map<std::string, MountedArchive> archives;
+    std::map<std::string, std::shared_ptr<Source>> replacements; // by archive and file name
   public:
     using SourceResolver = std::function<std::shared_ptr<Source>(const std::filesystem::path&)>;
     struct SourceExpectation {
@@ -112,6 +113,7 @@ class Overlay {
                     "Unsupported asset archive");
             auto& source = sources[name]; if (!source) source = sourceFor(root / name);
             IndexPath path; uint64_t base = 0, extent = source->size; size_t start = slash + 1;
+            std::string parent = name, label;
             while (start < target.size()) {
                 const auto end = target.find('/', start); const auto token = target.substr(start, end - start);
                 require(!token.empty() && token.size() <= 6 && token.find_first_not_of("0123456789") == std::string::npos,
@@ -122,8 +124,9 @@ class Overlay {
                 const auto t = table(*source, base, extent);
                 require(index < t.entries.size(), "Asset index outside archive");
                 const auto& entry = t.entries[index];
+                if (!path.empty()) parent = std::move(label);
+                label = pathKey(entry.name);
                 if (end == std::string::npos) {
-                    auto label = pathKey(entry.name);
                     require(!(label.size() >= 6 && label.substr(label.size() - 6) == "_H.BIN"), "Cannot replace room name tables");
                 }
                 base += entry.offset; extent = entry.size; path.push_back(index);
@@ -143,6 +146,7 @@ class Overlay {
             // streams. Original archives stay open; replacements open on demand.
             replacement->transient = true;
             replacement->stream.close();
+            replacements.emplace(parent + "/" + label, replacement);
             if (length != extent || newHash != baseHash) changes[name].emplace(path, std::move(replacement));
         }
         require(reader.done(), "Unexpected trailing data in asset plan");
@@ -158,6 +162,9 @@ class Overlay {
   public:
     const MountedArchive* find(const std::string& key) const {
         const auto found = archives.find(pathKey(key)); return found == archives.end() ? nullptr : &found->second;
+    }
+    std::shared_ptr<Source> replacement(const std::string& name) const {
+        const auto found = replacements.find(name); return found == replacements.end() ? nullptr : found->second;
     }
     bool containsLba(uint32_t lba) const {
         for (const auto& [name, archive] : archives)
