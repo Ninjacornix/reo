@@ -45,7 +45,7 @@ game does not see the right stick, so right-stick ad-libs are off.
 
 `tools/linux/build.py` builds the native camera into both games
 (`REO_BUILD_NATIVE_ROOM_CAMERA`). Mouse look lives in `runtime/input/linux_input.cpp`:
-a click in the window captures the mouse, also in fullscreen, and `C` or leaving the
+a click or `C` captures the mouse, also in fullscreen, and `C` again or leaving the
 window frees it. While the camera is on, the movement keys drive the left stick.
 The smooth camera motion below is not implemented in the Linux presenter, so the
 camera moves at the game's 30 Hz.

@@ -529,6 +529,20 @@ void mouseLook() {
     CHECK(!motion().captured && cursorMode == GLFW_CURSOR_NORMAL);
     CHECK(!motion().captured);
     keys.clear();
+    CHECK(!motion().captured);
+
+    // A second press captures it again, without a jump, and holding it does not matter either.
+    cursorX += 300;
+    keys = {GLFW_KEY_C};
+    moved = motion();
+    CHECK(moved.captured && moved.is(0, 0, 0) && cursorMode == GLFW_CURSOR_DISABLED);
+    CHECK(motion().captured);
+    keys.clear();
+    cursorX += 3;
+    CHECK(motion().is(3, 0, 0));
+    keys = {GLFW_KEY_C};
+    CHECK(!motion().captured && cursorMode == GLFW_CURSOR_NORMAL);
+    keys.clear();
 }
 
 // REO_LINUX_MOUSE_BUTTONS also works with mouse look, except for the click that captures.

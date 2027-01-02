@@ -249,18 +249,21 @@ class MouseLook {
         for (int i = 0; i < 3; ++i)
             if (active && glfwGetMouseButton(window, i) == GLFW_PRESS)
                 held |= 1u << i;
-        // C frees the cursor, and a click in the window captures it. That click stays out of the
-        // game until it is released.
+        // C captures or frees the cursor, and a click in the window captures it. That click stays
+        // out of the game until it is released.
         const bool c = active && glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
+        const bool toggled = c && !cWasDown;
         if (captured && !active) {
             // GLFW releases its grab itself when it handles FocusOut, but only while the cursor mode
             // is still disabled. Changing the mode now would leave the pointer grabbed.
             captured = false;
             restoreCursor = true;
-        } else if (active && (restoreCursor || (captured && c && !cWasDown))) {
+        } else if (active && (restoreCursor || (captured && toggled))) {
             glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             captured = restoreCursor = false;
-        } else if (!captured && (held & ~lastHeld) && glfwGetWindowAttrib(window, GLFW_HOVERED)) {
+        } else if (!captured &&
+                   (toggled ||
+                    ((held & ~lastHeld) && glfwGetWindowAttrib(window, GLFW_HOVERED)))) {
             glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
             if (glfwRawMouseMotionSupported())
                 glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
