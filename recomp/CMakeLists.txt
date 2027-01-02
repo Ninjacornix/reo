@@ -1011,6 +1011,24 @@ function(add_recomp_target TARGET_NAME OUTPUT_DIR GAME_DEFINE)
         endforeach()
 
         set(_present_modules "${_present_output}/present_opaque.vert.spv" "${_present_output}/present_native.frag.spv" "${_present_output}/present_smaa_edge.frag.spv" "${_present_output}/present_smaa_weights.frag.spv" "${_present_output}/present_smaa_blend.frag.spv")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # Depth snapshot of the presentation warp (camera_depth.comp).
+            add_custom_command(OUTPUT "${_present_output}/camera_depth.spv"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${_present_output}"
+                COMMAND "${REO_GLSLANG_VALIDATOR}" -V --target-env vulkan1.2 -S comp
+                        "-I${REO_PARALLEL_GS_SOURCE}/gs/shaders"
+                        -o "${_present_output}/camera_depth.spv" "${_present_source}/camera_depth.comp"
+                COMMAND "${REO_SPIRV_VAL}" --target-env vulkan1.2 "${_present_output}/camera_depth.spv"
+                DEPENDS "${_present_source}/camera_depth.comp" VERBATIM)
+            add_custom_command(OUTPUT "${_present_output}/overlay_mask.spv"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${_present_output}"
+                COMMAND "${REO_GLSLANG_VALIDATOR}" -V --target-env vulkan1.2 -S comp
+                        "-I${REO_PARALLEL_GS_SOURCE}/gs/shaders"
+                        -o "${_present_output}/overlay_mask.spv" "${_present_source}/linux/overlay_mask.comp"
+                COMMAND "${REO_SPIRV_VAL}" --target-env vulkan1.2 "${_present_output}/overlay_mask.spv"
+                DEPENDS "${_present_source}/linux/overlay_mask.comp" VERBATIM)
+            list(APPEND _present_modules "${_present_output}/camera_depth.spv" "${_present_output}/overlay_mask.spv")
+        endif()
         add_custom_target(${TARGET_NAME}_gpu_present_shaders DEPENDS ${_present_modules})
 
         add_dependencies(${TARGET_NAME} ${TARGET_NAME}_gpu_present_shaders)

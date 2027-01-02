@@ -19,6 +19,7 @@
 #include "game/native/gameplay_world/world.hpp"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "ps2_syscalls.h"
 #include "source_instruction_access.hpp"
 #include "../reo_pad_tap.h"
 #include "runtime/gs/performance.h"
@@ -865,7 +866,7 @@ public:
         const float shown_eye[3] = {eye.x, eye.y, eye.z};
         const float shown_subject[3] = {position.x, position.y, position.z};
         reo::performance::warp::publish(shown_eye, shown_view, parameters.lens, tps.first_person, shown_subject,
-                                         tps.arm_length < 1.f);
+                                         tps.arm_length < 1.f, ps2_syscalls::GetCurrentVSyncTick());
         ++tps.frames;
         // Free camera: no zone hand-off latch for the analog direction (6621F0).
         auto relatched = sequences.snapshot(); relatched.selection_changed = 0; sequences.restore(relatched);

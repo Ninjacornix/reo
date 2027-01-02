@@ -3,6 +3,7 @@
 #include "command_buffer.hpp"
 #include "../presentation_mode.h"
 #include "../../../runtime/gs/performance.h"
+#include "../shader_location.hpp"
 #include "smaa/resident_smaa.hpp"
 #include <algorithm>
 #include <chrono>
@@ -10,9 +11,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 // Keep Xlib's global macros out of the runtime and Vulkan/GS C++ interfaces.
@@ -37,13 +41,36 @@ class ResidentXlibPresenter {
     std::vector<Vulkan::ImageViewHandle> views_;
     std::vector<Vulkan::Semaphore> presented_;
     Vulkan::ImageHandle heldSource_;
-    // The final-pass shaders read the presentation warp depth at binding 1 (SMAA blend: 2).
-    // This presenter applies no warp, so a zeroed placeholder fills the binding.
+    // Presentation warp (docs/native-gameplay/FRAME_DECOUPLING.md): the Z buffer of the shown
+    // frame, one uint per pixel. The final-pass shaders read it at binding 1 (SMAA blend: 2).
+    static constexpr uint32_t depthCapacity = 1024u * 1024u; // Pixels.
     Vulkan::BufferHandle depth_;
+    // The same of a finished frame that is not shown yet, when the game clears its Z buffer
+    // before the flip.
+    Vulkan::BufferHandle nextDepth_;
+    bool nextDepthReady_ = false;
+    Vulkan::Program* depthProgram_ = nullptr;
+    const Vulkan::Buffer* depthVram_ = nullptr;
+    // Subtitles and other flat drawings, which the warp leaves in place (overlay_mask.comp).
+    struct MaskControls {
+        uint32_t base, stride, width, height;
+    };
+    Vulkan::Program* maskProgram_ = nullptr;
+    Vulkan::BufferHandle scene_; // The picture before the first of them, and where it is drawn.
+    uint32_t sceneBase_ = 0;
+    bool sceneReady_ = false;
+    uint32_t colorBase_ = 0, colorStride_ = 0, colorPsm_ = 0;
+    // Base, stride, format, width and height, as camera_depth.comp reads them.
+    uint32_t depthSource_[5] = {};
+    uint32_t depthWidth_ = 0, depthHeight_ = 0; // Of the current snapshot; 0 without one.
+    uint32_t warpLastFbp_ = ~0u;
+    uint64_t warpFlipSerial_ = 0;
+    uint64_t scanoutTick_ = 0; // Guest vertical blank of the picture to present.
+    bool warpApplied_ = false;
+    reo::performance::warp::Result warp_{};
     struct Parameters {
         uint32_t sourceWidth, sourceHeight, destinationWidth, destinationHeight, flags;
-        // Match the shared final-pass shader ABI. This presenter supplies the overlay
-        // readings and keeps the warp rows off.
+        // Match the shared final-pass shader ABI.
         uint32_t fps = 0, frameMs = 0, ups = 0;
         float warp[12] = {};
         float warpParams[4] = {};
@@ -130,6 +157,137 @@ class ResidentXlibPresenter {
             throw std::runtime_error(
                 "The existing graphics queue cannot present to this X11 window");
     }
+    void createDepth() {
+        Vulkan::BufferCreateInfo info{};
+        info.domain = Vulkan::BufferDomain::Device;
+        info.size = VkDeviceSize(depthCapacity) * 4u;
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        depth_ = device_.create_buffer(info);
+        nextDepth_ = device_.create_buffer(info);
+        if (!depth_ || !nextDepth_)
+            throw std::runtime_error("Linux presentation depth buffer unavailable");
+        // Without the snapshot only the first-person view can be reprojected.
+        depthProgram_ = loadCompute("camera_depth.spv", 2, sizeof(depthSource_));
+        if (!depthProgram_)
+            return;
+        // Without the mask, subtitles move with the scenery on repeated frames.
+        maskProgram_ = loadCompute("overlay_mask.spv", 3, sizeof(MaskControls));
+        scene_ = device_.create_buffer(info);
+        if (!scene_)
+            maskProgram_ = nullptr;
+    }
+    Vulkan::Program* loadCompute(const char* name, unsigned buffers, uint32_t pushSize) {
+        const auto path = reo_shader_location::find(
+            std::filesystem::path(__FILE__).parent_path().parent_path(), name);
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const auto size = file ? std::streamoff(file.tellg()) : std::streamoff(0);
+        std::vector<uint32_t> code(size >= 20 && size <= 1 << 20 && size % 4 == 0 ? size_t(size) / 4
+                                                                                  : 0);
+        if (!code.empty()) {
+            file.seekg(0);
+            file.read(reinterpret_cast<char*>(code.data()), size);
+        }
+        if (code.empty() || !file || code[0] != 0x07230203) {
+            std::fprintf(stderr, "[CAMERA-WARP] %s missing or invalid\n", name);
+            return nullptr;
+        }
+        Vulkan::ResourceLayout layout{};
+        layout.sets[0].storage_buffer_mask = (1u << buffers) - 1u;
+        for (unsigned i = 0; i < buffers; ++i)
+            layout.sets[0].meta[i].array_size = 1;
+        layout.push_constant_size = pushSize;
+        return device_.request_program(code.data(), code.size() * 4, &layout);
+    }
+    bool depthReadable() const {
+        const uint32_t width = depthSource_[3], height = depthSource_[4];
+        return reo::performance::warp::depth_mapping().on && depthProgram_ && depthVram_ && width &&
+               height && width <= 2048 && height <= 2048 &&
+               uint64_t(width) * height <= depthCapacity;
+    }
+    // Copies a GS buffer of the depth source's size, by default the Z buffer itself.
+    void copyDepth(Vulkan::CommandBufferHandle& command, const Vulkan::Buffer& target) {
+        copyLinear(command, target, depthSource_);
+    }
+    void copyLinear(Vulkan::CommandBufferHandle& command, const Vulkan::Buffer& target,
+                    const uint32_t (&from)[5]) {
+        command->buffer_barrier(
+            *depthVram_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        command->buffer_barrier(target, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        command->set_program(depthProgram_);
+        command->set_storage_buffer(0, 0, *depthVram_);
+        command->set_storage_buffer(0, 1, target);
+        command->push_constants(from, 0, sizeof(from));
+        command->dispatch((from[3] + 7u) / 8u, (from[4] + 7u) / 8u, 1);
+    }
+    // The Z buffer of the shown frame: kept earlier, or still in place until the next frame.
+    void snapshotDepth() {
+        depthWidth_ = depthHeight_ = 0;
+        const bool kept = std::exchange(nextDepthReady_, false);
+        const bool overlay = std::exchange(sceneReady_, false) && sceneBase_ == colorBase_;
+        if (!depthReadable())
+            return;
+        const uint32_t width = depthSource_[3], height = depthSource_[4];
+        auto command = device_.request_command_buffer();
+        if (kept) {
+            std::swap(depth_, nextDepth_);
+            command->buffer_barrier(
+                *depth_, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        } else {
+            copyDepth(command, *depth_);
+        }
+        if (overlay && maskProgram_ && colorPsm_ <= 1u) { // PSMCT32 or PSMCT24
+            const MaskControls controls{colorBase_, colorStride_, width, height};
+            const VkPipelineStageFlags2 compute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            command->barrier(compute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, compute,
+                             VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                                 VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            command->set_program(maskProgram_);
+            command->set_storage_buffer(0, 0, *depthVram_);
+            command->set_storage_buffer(0, 1, *depth_);
+            command->set_storage_buffer(0, 2, *scene_);
+            command->push_constants(&controls, 0, sizeof(controls));
+            command->dispatch((width + 7u) / 8u, (height + 7u) / 8u, 1);
+        }
+        command->buffer_barrier(
+            *depth_, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        device_.submit(command);
+        depthWidth_ = width;
+        depthHeight_ = height;
+    }
+    // Once per present: a new game frame, or the repeated one that shows the camera halfway to
+    // the next update.
+    void prepareWarp() {
+        namespace warp = reo::performance::warp;
+        const uint32_t fbp = warp::scanout_fbp.load(std::memory_order_relaxed);
+        const bool repeat = fbp == warpLastFbp_;
+        warpLastFbp_ = fbp;
+        if (!repeat) {
+            const uint64_t shown = warp::shown_serial(scanoutTick_);
+            warpFlipSerial_ = shown ? shown + warp::lag() : 0;
+            // The serial stays 0 until the modern camera publishes a view.
+            if (warp::current_serial() && warp::enabled())
+                snapshotDepth();
+        }
+        warpApplied_ =
+            warp::test(warp_) || warp::compute(repeat, warpFlipSerial_, depthWidth_ != 0, warp_);
+        static const bool log = [] {
+            const char* value = std::getenv("REO_CAMERA_WARP_LOG");
+            return value && *value == '1';
+        }();
+        static uint64_t repeats = 0, applied = 0;
+        repeats += repeat && warpFlipSerial_;
+        applied += warpApplied_;
+        if (log && submitted_ % 300 == 0)
+            std::fprintf(stderr, "[CAMERA-WARP] repeats=%llu applied=%llu mode=%u depth=%ux%u\n",
+                         (unsigned long long)repeats, (unsigned long long)applied, warp_.mode,
+                         depthWidth_, depthHeight_);
+    }
     // A frame that is not shown still returns a fence ordering the reuse of its source.
     Vulkan::Fence skip(const Vulkan::ImageHandle& source) {
         auto command = device_.request_command_buffer();
@@ -162,20 +320,56 @@ class ResidentXlibPresenter {
         const char* aa = std::getenv("REO_POST_AA");
         if (aa && std::strcmp(aa, "smaa") == 0)
             smaa_ = std::make_unique<ResidentSmaa>(device_, vertex, uint32_t(sizeof(Parameters)));
-        Vulkan::BufferCreateInfo depthInfo{};
-        depthInfo.domain = Vulkan::BufferDomain::Device;
-        depthInfo.size = 16;
-        depthInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        const uint32_t noDepth[4] = {};
-        depth_ = device_.create_buffer(depthInfo, noDepth);
-        if (!depth_)
-            throw std::runtime_error("Linux presentation depth placeholder unavailable");
+        createDepth();
     }
     ResidentXlibPresenter(const ResidentXlibPresenter&) = delete;
     ~ResidentXlibPresenter() {
         destroySurface();
         if (display_)
             XCloseDisplay(display_);
+    }
+    void setDepthSource(const Vulkan::Buffer* vram, uint32_t base, uint32_t stride, uint32_t psm,
+                        uint32_t width, uint32_t height) {
+        depthVram_ = vram;
+        const uint32_t source[5] = {base, stride, psm, width, height};
+        std::copy(std::begin(source), std::end(source), depthSource_);
+    }
+    // The game is about to clear the Z buffer of a frame it has not shown yet. All drawing
+    // before that is submitted.
+    void keepDepth() {
+        if (nextDepthReady_ || !reo::performance::warp::enabled() ||
+            !reo::performance::warp::current_serial() || !depthReadable())
+            return;
+        auto command = device_.request_command_buffer();
+        copyDepth(command, *nextDepth_);
+        device_.submit(command);
+        nextDepthReady_ = true;
+    }
+    // Whether the first flat drawing over the scene comes next: the picture has to be kept.
+    bool sceneWanted() const {
+        return !sceneReady_ && maskProgram_ && reo::performance::warp::enabled() && depthReadable();
+    }
+    // All drawing of the scene is submitted.
+    void keepScene(uint32_t base, uint32_t stride) {
+        auto command = device_.request_command_buffer();
+        copyLinear(command, *scene_,
+                   {base, stride, 0 /* PSMCT32 */, depthSource_[3], depthSource_[4]});
+        device_.submit(command);
+        sceneBase_ = base;
+        sceneReady_ = true;
+    }
+    // More of the scene was drawn. Once its Z buffer is kept, only flat drawings follow.
+    void sceneDrawn() {
+        if (!nextDepthReady_)
+            sceneReady_ = false;
+    }
+    void setScanoutTick(uint64_t tick) {
+        scanoutTick_ = tick;
+    }
+    void setColorSource(uint32_t base, uint32_t stride, uint32_t psm) {
+        colorBase_ = base;
+        colorStride_ = stride;
+        colorPsm_ = psm;
     }
     void attach(uintptr_t window, unsigned width, unsigned height) {
         if (!window || !width || !height || width > 16384 || height > 16384)
@@ -292,6 +486,9 @@ class ResidentXlibPresenter {
         if (description.format != VK_FORMAT_R8G8B8A8_UNORM &&
             description.format != VK_FORMAT_B8G8R8A8_UNORM)
             throw std::runtime_error("Linux presentation requires merged UNORM bytes");
+        // Before the acquisition: a skipped frame still counts as a flip.
+        if (retries == 0)
+            prepareWarp();
         auto acquire = device_.request_legacy_semaphore();
         uint32_t index = 0;
         const auto& table = device_.get_device_table();
@@ -371,6 +568,13 @@ class ResidentXlibPresenter {
         }
         if (reo::performance::crosshair_visible())
             parameters.fps |= 0x40000000u;
+        if (warpApplied_) {
+            std::memcpy(parameters.warp, warp_.rows, sizeof(parameters.warp));
+            std::memcpy(parameters.warpParams, warp_.params, sizeof(parameters.warpParams));
+            parameters.warpInfo[0] = warp_.mode;
+            parameters.warpInfo[1] = depthWidth_;
+            parameters.warpInfo[2] = depthHeight_;
+        }
         command->push_constants(&parameters, 0, sizeof(parameters));
         command->draw(3);
         command->end_render_pass();

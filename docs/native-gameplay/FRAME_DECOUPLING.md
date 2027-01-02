@@ -68,7 +68,8 @@ Scope and limits:
   warp (step 0b). `REO_CAMERA_WARP=0` disables the warp.
 - Actors and camera translation still move at 30 Hz (steps 1–2).
 - HUD text drawn into the game frame rotates with the repeated frame for one
-  scanout during turns (the crosshair and overlays are drawn after the warp).
+  scanout during turns (the crosshair and overlays are drawn after the warp). The Linux
+  presenter keeps it in place (step 0c).
 - Diagnostics: `REO_CAMERA_WARP_LOG=1` (applied warps), `=2` (every present);
   `REO_CAMERA_WARP_TEST=<yaw>,<pitch>` applies a fixed warp to every present.
 
@@ -97,6 +98,34 @@ in-between frame is an exact interpolation, not an extrapolation. Defaults: dept
 mapping on, lag 2 (`REO_CAMERA_WARP_DEPTH=off` returns to rotation-only for first
 person). Disocclusions (background revealed behind the player during a turn) show the
 background beside the edge. Actors still move at 30 Hz (step 2).
+
+### Step 0c — Linux presenter (2026-12-31)
+
+`linux/resident_xlib_presenter.h` uses the same shaders. Three parts differ from the
+Windows presenter:
+
+- **Camera of a frame.** The camera records the guest vertical blank of each update. A frame
+  that flips at blank T shows the newest camera of T - 3 or earlier (measured distance: 4,
+  with updates 2 apart). Reading the newest camera when the host presents is wrong when the
+  host's drawing falls behind.
+- **Depth of File #2.** File #2 clears its Z buffer after drawing a frame and before showing
+  it, so a snapshot at the flip is empty. `parallel_backend.cpp` recognises that clear and
+  copies the Z buffer just before it. File #1 clears once the next frame begins.
+- **Flat drawings.** Both games draw subtitles, gauges and menus last, one textured sprite per
+  path 2 packet. The picture is copied before the first of them. `linux/overlay_mask.comp`
+  marks the pixels that changed afterwards, and `present_warp.glsl` leaves them in place.
+  File #2 draws its inventory partly through path 1, after clearing the Z buffer, so the picture
+  is kept at that clear too. The inventory's dark veil covers the whole screen, so the scenery
+  behind it moves at 30 Hz while it is open.
+
+| Check while turning at an uneven rate (File #1 and File #2, 20 frame pairs each) | Result |
+|---|---|
+| Background shift of the in-between frame against the real shift | half, within the 1-pixel measurement step |
+| Depth snapshot of File #2, before and after the change | empty; complete |
+| Flat drawings marked in File #2 with a subtitle and the gauge | text and gauge only, about 5 % of the picture |
+| Flat drawings marked in File #2 with the inventory open, before and after keeping the picture at the clear | 4 % (text only); 99.6-100 % |
+
+The background right beside a flat drawing can distort for one scanout in a fast turn.
 
 
 ## Plan, in order

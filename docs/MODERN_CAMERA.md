@@ -47,8 +47,8 @@ game does not see the right stick, so right-stick ad-libs are off.
 (`REO_BUILD_NATIVE_ROOM_CAMERA`). Mouse look lives in `runtime/input/linux_input.cpp`:
 a click or `C` captures the mouse, also in fullscreen, and `C` again or leaving the
 window frees it. While the camera is on, the movement keys drive the left stick.
-The smooth camera motion below is not implemented in the Linux presenter, so the
-camera moves at the game's 30 Hz.
+The smooth camera motion below also works in the Linux presenter, which additionally
+keeps subtitles, the infection gauge and other flat drawings in place.
 
 ## Smooth camera motion (60 fps)
 
