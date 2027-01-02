@@ -7,8 +7,8 @@ Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene te
 inventory and special items, the documents of the FILE screen, the names on the map, the messages
 shown while a scene loads, the events of each scenario, the notices of unlocked extras, the File #2
 collection, part of the lines that characters say during play, most of the prompts and menus
-stored in the executable and in its code overlays, and the words drawn in the texture of the status
-screen and the map. Everything else stays in English.
+stored in the executable and in its code overlays, and the words drawn in the textures of the status
+screen, the map and the scenario, character and difficulty selection. Everything else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -29,7 +29,7 @@ files without reading the disc.
 
 ## Stored files
 
-`game-languages/<game>/es/` holds the tables, the item, document, map, loading message, event, notice, collection and character line files, the menu texture, the two text fonts and `language.json`. For each file
+`game-languages/<game>/es/` holds the tables, the item, document, map, loading message, event, notice, collection and character line files, the menu textures, the two text fonts and `language.json`. For each file
 the receipt lists the index path in the US archive (the same paths as
 [asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
 holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
@@ -146,7 +146,17 @@ packs cannot change. In English nothing is added to any plan.
   words, so `OverlayStrings.cs` also brings the table that says where each sprite is in the texture, and
   the places of those that are drawn somewhere else: 58 words in File #1 and 41 in File #2. The plan of
   the overlay texts carries them, so no game build changes, and builds without `[OVERLAY-STRINGS-1]`
-  keep the US texture. An asset pack that replaces `cockpit.tex` keeps the US places too.
+  keep the US textures. An asset pack that replaces one of these files keeps the US places too, and both
+  files stay in English.
+- The selection of scenario, character, partners and difficulty works the same way with `select.tex`, which
+  also has the scenario pictures. In File #2 that file is a package, and each member has to match the US one.
+  The plan moves 100 values in File #1 and 71 in File #2, and 17 more in the overlay of the online mode of
+  File #1, which has a copy of the character selection. Online rooms use the single-player selection
+  (`reo_online_character_select.cpp`), which keeps an image of its overlay: the plan is applied before that
+  image is taken.
+- File #2 keeps the US place of "THE EVENT CHECKLIST", because its PAL edition leaves it empty. "Select A Type"
+  shows its button like the US games; the PAL table cuts it out. File #2 scenario names are in English on the
+  PAL disc too.
 - The cross and circle sprites have their numbers traded in the PAL File #2, so that game keeps the US
   ones; otherwise every menu would show the wrong button.
 - The PAL games center the three tabs of the status screen with code of their own. Their results for
@@ -157,7 +167,7 @@ packs cannot change. In English nothing is added to any plan.
 - These texts stay in English:
   - names, scenario titles and everything else that the PAL edition also keeps in English;
   - hard disk messages and online menus and records, which the PAL discs do not have;
-  - words drawn in other textures, like the main menu, the character selection and the results;
+  - words drawn in other textures, like the main menu, the results and the loading screen;
   - in File #1, "No key goals have been completed.", "Select LOAD GAME to continue game next time." and where
     some purchased characters are available, which the PAL edition does not have;
   - floor numbers, which match the signs and maps drawn in the US textures;

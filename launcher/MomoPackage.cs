@@ -33,7 +33,7 @@ internal static class MomoPackage {
         return result;
     }
 
-    static int Count(byte[] data) => (int)Math.Min(U32(data, 4), int.MaxValue);
+    internal static int Count(byte[] data) => (int)Math.Min(U32(data, 4), int.MaxValue);
     static int Align(int size) => (size + Alignment - 1) / Alignment * Alignment;
     static uint U32(byte[] data, int at) =>
         BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at));

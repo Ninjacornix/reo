@@ -142,7 +142,9 @@ internal static class OverlayStrings {
                         new("AJUS. PANTALLA", true, 0x1A1C0, 0x1A1E0, 0x1A2E0),
                         new("GUARDADO", true, 0x1A1C4, 0x1A1E4, 0x1A320)
                     ],
-                    [new(0x21B50, MilesPerKilometer, One)], [], []),
+                    [new(0x21B50, MilesPerKilometer, One)],
+                    // Scenario, character and difficulty selection.
+                    [new(0x1F61C, 0x21E6C, 1060, 1)], [TypeHelp(0x1FD44)]),
                 new("BIN/2.DAT", 3, 0x570000, 0x198540,
                     [
                         new(0x19D4D8, 0x1061C4, 1), new(0x1C3AB0, 0x106450, 8),
@@ -176,6 +178,10 @@ internal static class OverlayStrings {
                         new(0x1C2F44, (0x3028, 0x1010), (0x3030, 0x1006)),
                         new(0x1C2FAC, (0xE080, 0x1038), (0xC070, 0x1048))
                     ]),
+                // The character selection of the online mode repeats rows of the other one.
+                new("BIN/3.DAT", 4, 0x570000, 0, [], [], [], [], [],
+                    [new(0xA3C3C, 0x2254C, 35, 1), new(0xA3E94, 0x227A4, 5, 1)],
+                    [TypeHelp(0xA3C84)]),
                 new("BIN/9.DAT", 9, 0x810000, 0x189C0, [new(0x1AAE0, 0x1061C4, 1)], [],
                     [
                         new(0x1B960, false, ("RANK", 0x1061C0)),
@@ -188,7 +194,9 @@ internal static class OverlayStrings {
                 new("BIN/14.DAT",
                     "623b46b0c89983003c1338b6be1f29260b7b1d2cd8dc9b3565146e5c3bf7e2bd", 0x875A00),
                 new("BIN/2.DAT",
-                    "14441b4259ba482d7362b3cf22cbdffaa93e374979c2ae2ac43616e0a0d2bbb6", 0x5AC300)
+                    "14441b4259ba482d7362b3cf22cbdffaa93e374979c2ae2ac43616e0a0d2bbb6", 0x5AC300),
+                new("BIN/1.DAT",
+                    "07c150ec67d9b8ad45fc7bd285b8b85053bb5774915304aff3d2dac8362cd89c", 0x5AC300)
             ],
             [
                 new("BIN/1.DAT", 2, 0x58D000, 0x29BC8,
@@ -204,7 +212,12 @@ internal static class OverlayStrings {
                         new(": Ant./Siguiente", true, 0x26120, 0x26140),
                         new("Cambiar categ.", true, 0x2610C), new("Elegir", true, 0x26110),
                         new("Atrás", true, 0x26114)
-                    ], [], [], []),
+                    ], [],
+                    [
+                        // All but the title of the event list, which the PAL edition leaves empty.
+                        new(0x269C8, 0x267E8, 270, 2), new(0x26E14, 0x26C34, 475, 2),
+                        new(0x27594, 0x273B4, 415, 2)
+                    ], [TypeHelp(0x27118)]),
                 new("BIN/2.DAT", 3, 0x58D000, 0x1D67C0, [], [new(0x217778, 0xA60)], [], [], [],
                     [
                         // All but the cross and the circle, which trade their numbers in the PAL
@@ -225,6 +238,9 @@ internal static class OverlayStrings {
         new(us + 28, (293, 28), (285, 28)), new(us + 32, (56, 16), (88, 16)),
         new(us + 52, (385, 28), (367, 28)), new(us + 56, (32, 16), (70, 16))
     ];
+
+    // "Select A Type": the PAL table cuts the button out of the sprite.
+    static Place TypeHelp(int us) => new(us, (0, 440), (8, 440));
 
     internal static List<OverlayText> Read(string data, string game, DiscImage disc,
                                            CancellationToken cancel) {
@@ -313,8 +329,11 @@ internal static class OverlayStrings {
                 for (int at = 0; at < 4 * table.Count; at += 4)
                     Change(SpriteKind, table.Us + at, U32(us, table.Us + at),
                            U32(pal[table.File].Data, table.Pal + at));
-            foreach (var place in overlay.Places)
+            foreach (var place in overlay.Places) {
+                string address = Hex(overlay.Base + (uint)place.Us);
+                result.RemoveAll(text => text.Overlay == overlay.Id && text.Address == address);
                 Change(SpriteKind, place.Us, Halves(place.Value), Halves(place.Replacement));
+            }
         }
         Validate(result);
         return result;

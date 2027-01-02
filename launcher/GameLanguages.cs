@@ -38,7 +38,7 @@ public static class GameLanguages {
     internal const string CoopCapability = "[GAME-LANGUAGE-1]";
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 11; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 12; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
                           string TableSuffix, string[] Fonts, CalloutTexts.Edition Callouts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
