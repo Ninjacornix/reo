@@ -540,6 +540,35 @@ The `effects` array accepts:
 | `infection` | Keep the living local player's infection gauge at zero. |
 | `health` | Restore the living local player to their existing maximum health. |
 | `ammo` | Keep eligible carried firearms loaded to their normal capacity. |
+| `reserve` | Add two reserve spaces and one ammunition space for the offline lead. |
+
+**Inventory Reserve (experimental, #183)**
+
+Build the launcher and game with this change. In **Play alone**, import
+[`inventory-reserve.json`](../examples/mods/inventory-reserve.json) for File #1 or
+[`inventory-reserve-file2.json`](../examples/mods/inventory-reserve-file2.json) for File #2
+through Mods. Enable Inventory Reserve and launch the game. The mod works with
+Kevin, Mark, Jim, George and Alyssa. David, Yoko and Cindy keep their special storage.
+
+Close the inventory and hold L2 + R2. Tap a direction on the D-pad once per transfer.
+
+| Direction | Action |
+| --- | --- |
+| Down | Pack the last eligible carried item. |
+| Up | Return the most recently packed item to a free carried slot. |
+| Left | Pack the last eligible ammo stack. |
+| Right | Return the most recently packed ammo stack. |
+
+The four visible slots stay unchanged in size. Check the inventory after moving
+an item. The reserve holds up to three stacks, at most two of which can be
+non-ammo. Retrieve items before using or trading them. Equipped items, personal
+slots and progression items are protected. Transfers are unavailable during
+pause and inventory menus. The game ignores a transfer if there is no space.
+
+Empty the reserve before saving or disabling the mod. Save and resume with
+packed items are unverified. Keep **Infinite escape time** off when testing
+pickups because it can block scripted events (#189).
+
 
 Combine effects, for example `"effects": ["health", "infection"]`. These use the same implementation as built-in cheats, without requiring the Cheats switch to be enabled.
 

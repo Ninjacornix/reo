@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "example.inventory-reserve",
+  "name": "Inventory Reserve",
+  "version": "0.1.0",
+  "description": "Play alone. Kevin, Mark, Jim, George and Alyssa get two reserve spaces plus one for ammo. Outside menus, hold L2 + R2 and tap Down to pack the last eligible item or Up to unpack. Left packs ammo and Right retrieves it. Empty the reserve before saving or disabling the mod.",
+  "elfSha256": "06bd5fd7243144cd30cdd0c0023763a369738cb91b177b35e85f6a4782b4ca46",
+  "effects": [
+    "reserve"
+  ]
+}

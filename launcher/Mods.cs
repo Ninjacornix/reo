@@ -140,10 +140,10 @@ public static partial class Mods {
         if (!string.Equals(m.ElfSha256, DiscImport.FirstElfSha256, StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(m.ElfSha256, DiscImport.SecondElfSha256, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Mod must target a supported Outbreak File #1 or File #2 ELF SHA-256.");
-        if (m.Effects == null || m.Patches == null || m.Effects.Count > 3 || m.Patches.Count > 4096)
-            throw new IOException("Invalid mod effects or patches (4096 patch limit).");
-        if (m.Effects.Any(e => e is not ("health" or "infection" or "ammo")))
-            throw new IOException("Supported effects are health, infection and ammo.");
+        if (m.Effects == null || m.Patches == null || m.Effects.Count > 4 || m.Patches.Count > 4096)
+            throw new IOException("Invalid mod effects or patches (up to 4 effects and 4096 patches).");
+        if (m.Effects.Any(e => e is not ("health" or "infection" or "ammo" or "reserve")))
+            throw new IOException("Supported effects are health, infection, ammo and reserve.");
         if (m.WeaponShuffle != null && m.ItemRandomizer != null)
             throw new IOException("Choose either an item randomizer or a weapon shuffle.");
         if (m.ExamineMessages is {} examine) ValidateExamineMessages(examine);

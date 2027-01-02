@@ -19,6 +19,8 @@ struct Sample {
 inline std::atomic<std::uint64_t> packed{0x80808080ull};  // rx | ry<<8 | lx<<16 | ly<<24 | pressed<<32
 inline std::atomic<std::uint32_t> frames{0};
 inline std::atomic<bool> consume_right_stick{false};
+inline std::atomic<bool> inventory_reserve{false};
+constexpr std::uint16_t reserve_chord = (1u << 8) | (1u << 9); // L2 + R2
 
 // Button bits, as pad2ButtonBit in reo_hw_bridge.cpp.
 constexpr std::uint16_t L3 = 1u << 1, R3 = 1u << 2, L2 = 1u << 8, R2 = 1u << 9, L1 = 1u << 10, R1 = 1u << 11,

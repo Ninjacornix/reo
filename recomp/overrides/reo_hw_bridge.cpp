@@ -2658,6 +2658,10 @@ void pad2FeederLoop() {
                 if (held & 2u) pressed |= reo_pad_tap::R1;
                 if (held & 1u) pressed |= reo_pad_tap::CROSS;
             }
+            const auto hostButtons = pressed;
+            if (reo_pad_tap::inventory_reserve.load(std::memory_order_relaxed) &&
+                (pressed & reo_pad_tap::reserve_chord) == reo_pad_tap::reserve_chord)
+                pressed &= ~(reo_pad_tap::reserve_chord | 0xf0u);
             g_pad2.lastPressed = pressed;
             const uint16_t data = (uint16_t)~pressed; // active-low
             // Keep digital directions independent from the analog sticks. Both
@@ -2720,7 +2724,7 @@ void pad2FeederLoop() {
                 reo_source_instrumentation::bankCell(rd, rec + 0x1D) = sb1;
                 // Native camera mods read the host sample; while one owns the right
                 // stick, the game sees it centred (see reo_pad_tap.h).
-                reo_pad_tap::publish(hostPad.right_x, hostPad.right_y, hostPad.left_x, hostPad.left_y, pressed);
+                reo_pad_tap::publish(hostPad.right_x, hostPad.right_y, hostPad.left_x, hostPad.left_y, hostButtons);
                 const bool cameraOwnsRight = reo_pad_tap::consume_right_stick.load(std::memory_order_relaxed);
                 reo_source_instrumentation::bankCell(rd, rec + 0x1E) = cameraOwnsRight ? uint8_t(0x80) : hostPad.right_x;
                 reo_source_instrumentation::bankCell(rd, rec + 0x1F) = cameraOwnsRight ? uint8_t(0x80) : hostPad.right_y;
