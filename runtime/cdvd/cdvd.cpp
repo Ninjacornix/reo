@@ -29,8 +29,9 @@ CDVD::CDVD(const fs::path& game_data_root) : m_root(game_data_root) {
     const char* plan = std::getenv("REO_ASSET_OVERLAY");
 #endif
     if (plan && *plan) {
-        const char* host = std::getenv("REO_COOP_HOST");
-        assets::require(!host || !*host, "Asset packs require offline play");
+        assets::requirePlanAllowed("Asset packs require offline play");
+        if (const char* language = std::getenv("REO_GAME_LANGUAGE"); language && *language)
+            std::fprintf(stderr, "[GAME-LANGUAGE-1] text=%s\n", language);
         assets::active = std::make_unique<assets::Overlay>(m_root, fs::path(plan));
     }
     open_image();

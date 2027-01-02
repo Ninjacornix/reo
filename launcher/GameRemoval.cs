@@ -13,6 +13,7 @@ internal static class GameRemoval {
         var targets = new List<Target> {
             new(Path.Combine(home, "local-games", game), "built game and compile cache"),
             new(Path.Combine(home, "imports", game), "imported disc data"),
+            new(GameLanguages.GameFolder(game, home), "imported game language"),
             new(Path.Combine(home, "play", game), "game working folder"),
             new(Path.Combine(home, "game-cache"), "prepared game image"),
             new(Path.Combine(home, "build-kits"), "unpacked build files"),
