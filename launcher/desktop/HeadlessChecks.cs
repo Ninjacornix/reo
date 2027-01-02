@@ -110,6 +110,14 @@ internal static class HeadlessChecks {
         Check(Control<Button>("NavGraphics").IsEnabled==installed,"RC1 game pages must wait for an installed game.");
         Control<Button>("NavSetup").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(Control<Control>("PageSetup").IsVisible&&!Control<Control>("PagePlay").IsVisible,"RC1 navigation command is not connected.");
+        window.RefreshGameUi();Dispatcher.UIThread.RunJobs();
+        Check((string?)Control<ComboBox>("GameLanguagePicker").SelectedValue=="en"&&!Control<Control>("PlayLanguage").IsVisible,"Games must play in English by default.");
+        Check(Control<ComboBox>("GameLanguagePicker").IsEnabled==DiscImport.Ready(window.settings),"The game language must wait for an imported game.");
+        string? savedMode=window.settings.CoopMode;window.settings.SetGameLanguage("es");window.settings.CoopMode="offline";window.RefreshGameUi();
+        Check(Control<Control>("PlayLanguage").IsVisible&&Control<TextBlock>("PlayLanguageSummary").Text=="Spanish","The Play page does not show the chosen game language.");
+        window.settings.CoopMode="join";window.RefreshGameUi();
+        Check(Control<TextBlock>("PlayLanguageSummary").Text=="English in co-op","Co-op must say that it runs in English.");
+        window.settings.CoopMode=savedMode;window.settings.SetGameLanguage("en");window.RefreshGameUi();
         window.settings.Save();
         Check(Settings.Load(window.root).MusicVolume==100,"Settings cannot round-trip on this OS.");
         window.ShowPage("Developer");Dispatcher.UIThread.RunJobs();

@@ -453,6 +453,7 @@
       "DISPLAY",
       "CONTROLLER",
       "MODS",
+      "LANGUAGE",
       "CHEATS"
     ],
     "PageGraphics": [
@@ -596,6 +597,7 @@
       "Use game PAK",
       "Disc image (.iso)",
       "Export during setup",
+      "GAME LANGUAGE",
       "GAME BUILD",
       "LAUNCHER STORAGE",
       "REMOVE GAME",

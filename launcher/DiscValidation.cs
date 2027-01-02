@@ -16,9 +16,9 @@ internal static class DiscValidation {
                 ["SLPM-65692"] = "file2" };
     internal static string? GameForSerial(string serial) => Titles.GetValueOrDefault(serial);
     internal static Verified Check(DiscImage image, GameDefinition game, string expectedHash,
-                                   CancellationToken cancel) {
+                                   CancellationToken cancel, string? required = null) {
         cancel.ThrowIfCancellationRequested();
-        string required = RequiredFor(game.Id);
+        required ??= RequiredFor(game.Id);
         InvalidDataException Reject(string message) => new(message + " " + required);
         var config = image.Entries.SingleOrDefault(
             e => !e.Directory && e.Name.Equals("SYSTEM.CNF", StringComparison.OrdinalIgnoreCase));
@@ -70,6 +70,6 @@ internal static class DiscValidation {
             throw Reject("Unsupported revision or modified/damaged executable. Detected " +
                          identity + "; its SHA-256 does not match the supported build.");
         // SYSTEM.CNF VER is boot metadata; only the executable hash establishes the supported revision.
-        return new(elf, hash, VerifiedFor(game.Id));
+        return new(elf, hash, required.Replace("Required:", "Verified:"));
     }
 }
