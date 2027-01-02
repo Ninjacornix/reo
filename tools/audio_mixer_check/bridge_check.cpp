@@ -23,7 +23,11 @@ void originalFrame(uint8_t*,R5900Context*,PS2Runtime*) { ++frameCalls; }
 void originalStream(uint8_t*,R5900Context*,PS2Runtime*) { ++streamCalls; }
 void originalPause(uint8_t*,R5900Context*,PS2Runtime*) { ++pauseCalls; }
 std::vector<std::pair<uint32_t,bool>> pauseNowCalls;
-namespace ps2_cri_audio { void pauseNow(uint32_t voice,bool paused) { pauseNowCalls.push_back({voice,paused}); } }
+std::vector<uint32_t> discardHeldCalls;
+namespace ps2_cri_audio {
+void pauseNow(uint32_t voice,bool paused) { pauseNowCalls.push_back({voice,paused}); }
+void discardHeld(uint32_t voice) { discardHeldCalls.push_back(voice); }
+}
 
 unsigned checks=0;
 float bridgeApiRoundtrip();
@@ -90,6 +94,7 @@ int main() {
         runtime.functions.at(ctx.pc)(ram.data(),&ctx,&runtime);
         check(streamCalls==1,"Original stream service forwards once");
         check(equal(reoAudioStreamGain(handle),.3f),"Actual ADXT/RNA routing");
+        check(discardHeldCalls==std::vector<uint32_t>({handle}),"A new stream drops the PCM held by a mid-stream pause");
         ctx.pc=0;ctx.r[5]=0;reo::audio::startStream(ram.data(),&ctx,&runtime);
         check(streamCalls==2&&equal(reoAudioStreamGain(handle),.3f),"PC guard and continuation");
         for(unsigned afs:{0u,1u,2u,3u,4u,5u,6u,7u,8u,99u}) {

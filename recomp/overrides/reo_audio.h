@@ -4,9 +4,9 @@
 #if __has_include("Kernel/Syscalls/Helpers/CriAudio.h")
 #include "Kernel/Syscalls/Helpers/CriAudio.h"
 #else
-// Runtime patch 0120 (Kernel/Syscalls/Helpers/CriAudio.h). Declared here only when
-// standalone audio bridge checks build without the PS2Recomp tree.
-namespace ps2_cri_audio { void pauseNow(uint32_t voice, bool paused); }
+// Runtime patches 0131 and 0145 (Kernel/Syscalls/Helpers/CriAudio.h). Declared here only
+// when standalone audio bridge checks build without the PS2Recomp tree.
+namespace ps2_cri_audio { void pauseNow(uint32_t voice, bool paused); void discardHeld(uint32_t voice); }
 #endif
 
 namespace reo::audio {
@@ -54,6 +54,9 @@ inline void startStream(uint8_t* ram,R5900Context* ctx,PS2Runtime* runtime) {
         if(handle) {
             const auto afs=GPR_U32(ctx,5),member=GPR_U32(ctx,6),bus=streamBus(afs);
             routeStream(handle,bus);
+            // File #2 End of the Road pauses its music 33 ms after starting it and then plays the
+            // scene voice on the same player. The held music kept that voice from being ready.
+            ps2_cri_audio::discardHeld(handle);
             static unsigned reports=0;
             if(reports++<64) std::fprintf(stderr,"[AUDIO-STREAM-1] handle=%08x afs=%u member=%u bus=%u\n",handle,afs,member,bus);
         }
