@@ -8,7 +8,7 @@ inventory and special items, the documents of the FILE screen, the names on the 
 shown while a scene loads, the events of each scenario, the notices of unlocked extras, the File #2
 collection, part of the lines that characters say during play, most of the prompts and menus
 stored in the executable and in its code overlays, and the words drawn in the textures of the status
-screen, the map and the scenario, character and difficulty selection. Everything else stays in English.
+screen, the map, the scenario, character and difficulty selection, and the results. Everything else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -146,8 +146,8 @@ packs cannot change. In English nothing is added to any plan.
   words, so `OverlayStrings.cs` also brings the table that says where each sprite is in the texture, and
   the places of those that are drawn somewhere else: 58 words in File #1 and 41 in File #2. The plan of
   the overlay texts carries them, so no game build changes, and builds without `[OVERLAY-STRINGS-1]`
-  keep the US textures. An asset pack that replaces one of these files keeps the US places too, and both
-  files stay in English.
+  keep the US textures. An asset pack that replaces one of these files keeps the US places too, and all
+  of them stay in English.
 - The selection of scenario, character, partners and difficulty works the same way with `select.tex`, which
   also has the scenario pictures. In File #2 that file is a package, and each member has to match the US one.
   The plan moves 100 values in File #1 and 71 in File #2, and 17 more in the overlay of the online mode of
@@ -157,6 +157,12 @@ packs cannot change. In English nothing is added to any plan.
 - File #2 keeps the US place of "THE EVENT CHECKLIST", because its PAL edition leaves it empty. "Select A Type"
   shows its button like the US games; the PAL table cuts it out. File #2 scenario names are in English on the
   PAL disc too.
+- The results use `result.tex`, and two overlays draw them: one after a solo game and the other after an online
+  one. The PAL File #1 has only the first, so its online results take the same words with places of their own.
+  Its `result.tex` has the last texture 192 bytes later, and the plan moves the offset that the game uses.
+- The File #1 results keep the US "EXIT(SAVE)" button, and "YOU DIED" and "ATTENTION!" are centered, which the
+  PAL edition does not do. In the online results of File #2, one sprite that the PAL edition never draws holds
+  the frame of the health and status label, because the US table has no free row.
 - The cross and circle sprites have their numbers traded in the PAL File #2, so that game keeps the US
   ones; otherwise every menu would show the wrong button.
 - The PAL games center the three tabs of the status screen with code of their own. Their results for
@@ -167,7 +173,9 @@ packs cannot change. In English nothing is added to any plan.
 - These texts stay in English:
   - names, scenario titles and everything else that the PAL edition also keeps in English;
   - hard disk messages and online menus and records, which the PAL discs do not have;
-  - words drawn in other textures, like the main menu, the results and the loading screen;
+  - words drawn in other textures, like the main menu and the loading screen;
+  - in the File #1 results, "SP ITEM", "DEAD", "PLAY DATA" and the headings of the online pages, which are in
+    English in the PAL texture too;
   - in File #1, "No key goals have been completed.", "Select LOAD GAME to continue game next time." and where
     some purchased characters are available, which the PAL edition does not have;
   - floor numbers, which match the signs and maps drawn in the US textures;

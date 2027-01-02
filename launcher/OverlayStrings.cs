@@ -66,7 +66,9 @@ internal static class OverlayStrings {
                 new("BIN/1.DAT",
                     "33be9b896ed8e1c830b51a5d36ad3fcc67daa2ff56e62c5d8e1b4125a6fabf07", 0x52C000),
                 new("BIN/2.DAT",
-                    "70bd77d5870dbdfdd8e06d1d8bd5f69bb80fee03890927525cf039b40979ec10", 0x52C000)
+                    "70bd77d5870dbdfdd8e06d1d8bd5f69bb80fee03890927525cf039b40979ec10", 0x52C000),
+                new("BIN/4.DAT",
+                    "d97693b153b8f1894539beeb1e3384cffa0659426009a8dac6f87877c3510b86", 0x710000)
             ],
             [
                 new("BIN/1.DAT", 2, 0x570000, 0x20880,
@@ -169,14 +171,23 @@ internal static class OverlayStrings {
                     [],
                     [
                         new(0x1C2B40, 0x1C64E0, 284, 2), new(0x1C3074, 0x1C6A14, 6, 2),
-                        new(0x1C344C, 0x1C6E2C, 12, 2), new(0x1C3524, 0x1C6F04, 31, 2)
+                        new(0x1C344C, 0x1C6E2C, 12, 2), new(0x1C3524, 0x1C6F04, 31, 2),
+                        // Results of the online mode, which the PAL edition does not have: the words
+                        // of the other results, their titles and help, and the last texture.
+                        new(0x19CBB0, 0x1A5C0, 219, 3), new(0x19CFB8, 0x1A9C8, 3, 3),
+                        new(0x19D190, 0x1AB60, 15, 3), new(0x19D46C, 0x1B1A4, 5, 3),
+                        new(0x19DC1C, 0x1AE8C, 5, 3), new(0x19DEE4, 0x1B1A4, 5, 3),
+                        new(0x19DF84, 0x1B394, 1, 3)
                     ],
                     [
                         ..Tabs(0x1C30AC),
                         // PAUSE and OPTIONS as in File #2: the PAL File #1 draws part of the glow of
                         // one behind the other menus, and an empty place for the other one.
                         new(0x1C2F44, (0x3028, 0x1010), (0x3030, 0x1006)),
-                        new(0x1C2FAC, (0xE080, 0x1038), (0xC070, 0x1048))
+                        new(0x1C2FAC, (0xE080, 0x1038), (0xC070, 0x1048)),
+                        // "COMPLETION RATIO", without the "%" that follows it in the PAL texture.
+                        new(0x19CC00, (164, 24), (196, 24)),
+                        ..ResultButtons(0x19CBB0), ..Exit(0x19D670, 400), ..Exit(0x19D690, 400)
                     ]),
                 // The character selection of the online mode repeats rows of the other one.
                 new("BIN/3.DAT", 4, 0x570000, 0, [], [], [], [], [],
@@ -187,7 +198,21 @@ internal static class OverlayStrings {
                         new(0x1B960, false, ("RANK", 0x1061C0)),
                         new(0x1B9E0, false, ("COMPLETION RATIO     ", 0x1061C8))
                     ],
-                    [], [], [], [])
+                    [], [],
+                    [
+                        // Results. All but "SP ITEM", which the PAL edition leaves empty.
+                        new(0x1A540, 0x1A5C0, 219, 3), new(0x1A8B8, 0x1A938, 96, 3),
+                        new(0x1AAF0, 0x1AB60, 15, 3), new(0x1AE00, 0x1AE80, 8, 3),
+                        new(0x1B124, 0x1B1A4, 5, 3), new(0x1B2B0, 0x1B330, 2, 3),
+                        new(0x1B2D4, 0x1B394, 1, 3)
+                    ],
+                    [
+                        ..ResultButtons(0x1A540), ..Exit(0x1AB40, 401),
+                        // "YOU DIED" and "ATTENTION!", which the PAL edition does not center.
+                        new(0x1A9F8, (144, 32), (148, 32)), new(0x1AE00, (212, 72), (209, 72)),
+                        new(0x1AE04, (216, 48), (222, 48)), new(0x1AA1C, (176, 32), (128, 32)),
+                        new(0x1B2A4, (232, 96), (256, 96)), new(0x1B2A8, (176, 32), (128, 32))
+                    ])
             ]),
         "file2" => new(
             [
@@ -196,7 +221,9 @@ internal static class OverlayStrings {
                 new("BIN/2.DAT",
                     "14441b4259ba482d7362b3cf22cbdffaa93e374979c2ae2ac43616e0a0d2bbb6", 0x5AC300),
                 new("BIN/1.DAT",
-                    "07c150ec67d9b8ad45fc7bd285b8b85053bb5774915304aff3d2dac8362cd89c", 0x5AC300)
+                    "07c150ec67d9b8ad45fc7bd285b8b85053bb5774915304aff3d2dac8362cd89c", 0x5AC300),
+                new("BIN/8.DAT",
+                    "cc261daa3a56258a7a8f050ad60e7e2aadcf572b425f95e9b756200eede33ffb", 0x7DBA00)
             ],
             [
                 new("BIN/1.DAT", 2, 0x58D000, 0x29BC8,
@@ -224,9 +251,29 @@ internal static class OverlayStrings {
                         // File #2 and are at the same place in both textures.
                         new(0x200EF0, 0x2059B0, 46, 1), new(0x200FB8, 0x205A78, 234, 1),
                         new(0x201424, 0x205F24, 6, 1),
-                        new(0x2018D4, 0x206454, 31, 1)
+                        new(0x2018D4, 0x206454, 31, 1),
+                        // Results of the online mode.
+                        new(0x1DC150, 0x1DF3D0, 303, 1), new(0x1DC624, 0x1DF8A4, 9, 1),
+                        new(0x1DC730, 0x1DF9C0, 593, 1), new(0x1DD2C0, 0x1E0590, 6, 1)
                     ],
-                    Tabs(0x20145C))
+                    [
+                        ..Tabs(0x20145C),
+                        // The PAL table has one more sprite, the frame of the health and status. It
+                        // takes the place of one that the PAL edition does not draw.
+                        new(0x1DC4A8, (41, 80), (160, 0)), new(0x1DC4AC, (20, 16), (96, 48)),
+                        new(0x1DCD14, (121, 0), (71, 0)),
+                        // The PAL edition draws the frame of the special items in six pieces.
+                        new(0x1DCE84, (176, 20), (216, 20)), new(0x1DCE90, (176, 19), (216, 19)),
+                        new(0x1DCA90, (455, 400), (432, 400)), new(0x1DCA94, (112, 24), (160, 24)),
+                        new(0x1DCAB0, (455, 400), (432, 400)), new(0x1DCAB4, (112, 24), (160, 24)),
+                        // "BEST!" stays clear of the points.
+                        new(0x1DC910, (520, 232), (520, 232)),
+                        // "ATTENTION!" and its button, as in the other results.
+                        new(0x1DD444, (232, 96), (160, 96)), new(0x1DD448, (176, 32), (320, 32)),
+                        new(0x1DD450, (408, 320), (368, 320)), new(0x1DD454, (80, 16), (160, 16))
+                    ]),
+                new("BIN/8.DAT", 9, 0x810000, 0, [], [], [], [], [],
+                    [new(0x1F8B0, 0x1F8E0, 846, 3)], [])
             ]),
         _ => throw new ArgumentException("Unknown game", nameof(game))
     };
@@ -241,6 +288,15 @@ internal static class OverlayStrings {
 
     // "Select A Type": the PAL table cuts the button out of the sprite.
     static Place TypeHelp(int us) => new(us, (0, 440), (8, 440));
+
+    // "OK" and "EXIT(SAVE)" in the File #1 results. The PAL table cuts the edge of the first one, and
+    // the US button is narrower than the PAL one, so only the word is taken from the texture.
+    static Place[] ResultButtons(int atlas) => [
+        new(atlas + 8 * 12 + 8, (36, 16), (65, 16)), new(atlas + 16 * 12 + 8, (120, 24), (152, 24))
+    ];
+    static Place[] Exit(int us, int top) => [
+        new(us, (455, top), (441, top)), new(us + 4, (112, 24), (142, 24))
+    ];
 
     internal static List<OverlayText> Read(string data, string game, DiscImage disc,
                                            CancellationToken cancel) {
@@ -390,14 +446,17 @@ internal static class OverlayStrings {
         static bool IsHex(string? value, int maximum) =>
             value != null && value.Length <= maximum * 2 && value.Length % 2 == 0 &&
             value.All(char.IsAsciiHexDigit);
+        // Zero is a value too: the PAL tables empty some sprites.
+        static bool IsNumber(string? value) =>
+            value is ['0', 'x', ..] && value.Length == 10 && value[2..].All(char.IsAsciiHexDigit);
         var seen = new HashSet<(uint, uint)>();
         foreach (var text in texts ?? throw new IOException("Overlay texts are missing."))
             if (text is not { Kind : PointerKind or TextKind or WordKind or SpriteKind } ||
                 !seen.Add((text.Overlay, ExecutableStrings.Address(text.Address))) ||
-                ExecutableStrings.Address(text.Target) == 0 ||
-                (text.Kind is WordKind or SpriteKind ? ExecutableStrings.Address(text.TextHex) == 0
-                                       : !IsHex(text.OriginalHex, 1024) ||
-                                             !IsHex(text.TextHex, 1024)))
+                (text.Kind is WordKind or SpriteKind
+                     ? !IsNumber(text.Target) || !IsNumber(text.TextHex)
+                     : ExecutableStrings.Address(text.Target) == 0 ||
+                           !IsHex(text.OriginalHex, 1024) || !IsHex(text.TextHex, 1024)))
                 throw new IOException("Invalid overlay text.");
     }
 

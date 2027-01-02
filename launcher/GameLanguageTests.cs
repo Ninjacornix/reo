@@ -884,6 +884,15 @@ internal static class GameLanguageTests {
         };
         check(Match(placed, us).Single(text => text.Address == "0x005701C4").TextHex == "0x1028C078",
               "A place of its own replaces the one of the PAL table");
+        var emptied = edition with {
+            Overlays = [overlay with { Places = [new(0x1C4, (0xC070, 0x1028), (0, 0))] }]
+        };
+        check(Match(emptied, us).Single(text => text.Address == "0x005701C4").TextHex == "0x00000000",
+              "A sprite can be emptied");
+        check(Rejects(() => OverlayStrings.Validate(
+                          [new() { Kind = OverlayStrings.SpriteKind, Address = "0x005701C4",
+                                   Target = "0x00000000" }])),
+              "A sprite needs its new value");
         labels = [new("FIN", true, 0x100)];
         check(Match(Edition(("hours", 0x24), ("minutes", 0x28)), us) is var worded &&
                   worded.Count == 8 &&
@@ -905,6 +914,11 @@ internal static class GameLanguageTests {
         check(OverlayStrings.For("file1").Overlays.Single(overlay => overlay.Id == 4)
                       is { File : "BIN/3.DAT", Sprites.Length : > 0 },
               "The online character selection of File #1 moves its sprites too");
+        check(((uint Id, int Offset)[])[(3, 0x19DF84), (9, 0x1B2D4)] is var results &&
+                  results.All(result => OverlayStrings.For("file1")
+                                            .Overlays.Single(overlay => overlay.Id == result.Id)
+                                            .Sprites.Any(table => table.Us == result.Offset)),
+              "Both results of File #1 find the last texture of the PAL file");
         check(Rejects(() => Match(Edition(("seconds", 0x24)), us), "different"),
               "A US text without the expected words is refused");
         check(Rejects(() => Match(Edition(("%4d", 0x24)), us), "codes"),
@@ -959,7 +973,7 @@ internal static class GameLanguageTests {
     }
     // Two small TIM2 textures, packed with literals only.
     static byte[] Atlas(byte color, int second = 0x100) {
-        var data = new byte[0x200];
+        var data = new byte[(second + 0x11F) / 32 * 32];
         foreach (int at in (int[])[0, second]) {
             "TIM2"u8.CopyTo(data.AsSpan(at));
             data[at + 0x90] = color;
@@ -969,6 +983,7 @@ internal static class GameLanguageTests {
     static void Textures(Action<bool, string> check) {
         check(MenuTextures.IsTexture("romdata_usa.afs/cockpit.tex") &&
                   MenuTextures.IsTexture("romdata_usa.afs/select.tex") &&
+                  MenuTextures.IsTexture("romdata_usa.afs/result.tex") &&
                   !MenuTextures.IsTexture("romdata_usa.afs/esrb.tm2"),
               "Only the textures with Spanish sprites are replaced");
         byte[] us = Atlas(1), pal = Atlas(2);
@@ -977,6 +992,10 @@ internal static class GameLanguageTests {
                   Rejects(() => MenuTextures.Take(us, pal[..^ 4]), "damaged") &&
                   Rejects(() => MenuTextures.Take(us, null), "missing"),
               "A PAL texture with another layout is refused");
+        byte[] results = Atlas(1, 0x45840), moved = Atlas(2, 0x45900);
+        check(MenuTextures.Take(results, moved) == moved &&
+                  Rejects(() => MenuTextures.Take(results, results), "layout"),
+              "The last texture of the File #1 results is where the PAL game has it");
         byte[] usPack = Momo(us, us), palPack = Momo(us, pal);
         check(MenuTextures.Take(usPack, palPack) == palPack, "Packed textures are used as they are");
         check(Rejects(() => MenuTextures.Take(usPack, Momo(pal)), "layout") &&
@@ -1018,7 +1037,7 @@ internal static class GameLanguageTests {
         check(layer.Select(file => file.Path).Order().SequenceEqual([
             "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", "NETBIO00.DAT/1/5", ..loose,
             "NETBIO00.DAT/2/0", "NETBIO00.DAT/2/1", "NETBIO00.DAT/2/2", "NETBIO00.DAT/2/3",
-            "NETBIO00.DAT/2/4", "NETBIO00.DAT/2/5",
+            "NETBIO00.DAT/2/4", "NETBIO00.DAT/2/5", "NETBIO00.DAT/2/6",
             ..collection
         ]) && layer.All(file => Path.IsPathFullyQualified(file.File) &&
                                 file.Size == new FileInfo(file.File).Length &&
@@ -1073,7 +1092,9 @@ internal static class GameLanguageTests {
                     ("dlmsg001.dat", usLoad)];
         byte[] usAtlas = Atlas(1), palAtlas = Atlas(2),
                usSelect = game == "file1" ? usAtlas : Momo(usAtlas, usAtlas),
-               palSelect = game == "file1" ? palAtlas : Momo(usAtlas, palAtlas);
+               palSelect = game == "file1" ? palAtlas : Momo(usAtlas, palAtlas),
+               usResult = game == "file1" ? Atlas(1, 0x45840) : usSelect,
+               palResult = game == "file1" ? Atlas(2, 0x45900) : palSelect;
         byte[] usEvents = RowFile(64, "Used key."), palEvents = RowFile(64, "Us\u00F3 llave."),
                usNotices = RowFile(256, "New!\n"), palNotices = RowFile(256, "\u00A1Nuevo!\n");
         File.WriteAllBytes(
@@ -1082,14 +1103,17 @@ internal static class GameLanguageTests {
                 ("romdata_usa.afs",
                  Afs((textFont, SyntheticFont()), ("d20go04.bin", SyntheticFont()),
                      ("evelist.dat", usEvents), ("newfact.dat", usNotices),
-                     ("cockpit.tex", usAtlas), ("select.tex", usSelect))),
+                     ("cockpit.tex", usAtlas), ("select.tex", usSelect),
+                     ("result.tex", usResult))),
                 ("rfff.afs",
                  Afs((game == "file2" ? "gallery.dat" : "other.dat", UsCollection)))));
         (string, byte[])[] palRecords =
             game == "file1" ? [("evlist_s.dat", palEvents), ("nwfact_s.dat", palNotices),
-                               ("cockpit_s.tex", palAtlas), ("select_s.tex", palSelect)]
+                               ("cockpit_s.tex", palAtlas), ("select_s.tex", palSelect),
+                               ("result_s.tex", palResult)]
                             : [("evelist_spa.dat", palEvents), ("newfact_spa.dat", palNotices),
-                               ("cockpit_spa.tex", palAtlas), ("select_spa.tex", palSelect)];
+                               ("cockpit_spa.tex", palAtlas), ("select_spa.tex", palSelect),
+                               ("result_spa.tex", palResult)];
         string english = game == "file1" ? "_e" : "_en", spanish = game == "file1" ? "_s" : "_sp";
         byte[] palArchive =
             Afs(("r001.afs", Afs(($"spm010000{english}.bin", TextTables.Write([Slot(0, "Go!")])),
@@ -1117,7 +1141,7 @@ internal static class GameLanguageTests {
         var imported = Ensure(iso);
         check(!imported.Reused && imported.Translated == (game == "file1" ? 11 : 18) &&
                   imported.Untranslated == (game == "file1" ? 3 : 4) &&
-                  imported.Tables == (game == "file1" ? 11 : 9),
+                  imported.Tables == (game == "file1" ? 12 : 10),
               game + " imports the tables the PAL disc translates");
         byte[] Cached(string name) =>
             File.ReadAllBytes(Path.Combine(imported.Root, "r001.afs", name));
@@ -1154,8 +1178,9 @@ internal static class GameLanguageTests {
         bool Textured(string name, byte[] expected) =>
             File.ReadAllBytes(Path.Combine(imported.Root, "romdata_usa.afs", name))
                 .SequenceEqual(expected);
-        check(Textured("cockpit.tex", palAtlas) && Textured("select.tex", palSelect),
-              game + " caches the textures of the status and selection screens in Spanish");
+        check(Textured("cockpit.tex", palAtlas) && Textured("select.tex", palSelect) &&
+                  Textured("result.tex", palResult),
+              game + " caches the textures of the status, selection and result screens in Spanish");
         check(Cached("spm010000.bin")
                   .SequenceEqual(TextTables.Write(
                       [new(["\u00CFVamos!\n"], Effects(5)), Slot(6, "Wait")])),
