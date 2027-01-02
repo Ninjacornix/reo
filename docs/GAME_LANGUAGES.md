@@ -1,0 +1,101 @@
+# Game languages
+
+The supported US game is always the one that runs. The launcher can read an official translation
+from the player's own PAL disc and keep it in its storage folder. No game text is redistributed.
+
+Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`),
+inventory and special items, the documents of the FILE screen, and part of the prompts and menus
+stored in the executable. Everything else stays in English.
+
+Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
+image and reads it once; after that the image is not needed. Each game keeps its own language.
+Co-op always runs in English, and the Play page says so when Spanish is selected.
+
+The import is also available from the command line:
+
+```
+Outbreak.Launcher --import-language file1 "<PAL File #1.iso>"
+Outbreak.Launcher --import-language file2 "<PAL File #2.iso>"
+```
+
+The US game must be imported first. The launcher accepts File #1 `SLES-51589` and File #2
+`SLES-53319`, checked by the SHA-256 of their executables. Later runs verify and reuse the stored
+files without reading the disc.
+
+## Stored files
+
+`game-languages/<game>/es/` holds the tables, the item and document files, the two text fonts and `language.json`. For each file
+the receipt lists the index path in the US archive (the same paths as
+[asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
+holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
+moved texts the pointer, its US value and the Spanish lines. "Remove game" deletes the folder.
+
+## Launch
+
+The files join the asset overlay plan that asset packs use, so the game build is the same. If an
+enabled asset pack replaces the same file, the pack wins. The executable strings join the string
+plan of asset packs under the same rule: a pack that replaces a line of a message keeps the whole
+message as the pack has it. In English nothing is added to either plan.
+
+## Conversion
+
+- The game addresses text by slot number. Each table keeps the US slots, their order and their
+  effects, and takes only the lines from the PAL disc. Slots without Spanish text stay in English.
+- PAL text is UTF-8, while the US fonts are Shift-JIS. Accented letters and `¿ ¡ º ª °` become the
+  single bytes `C0`-`D4`, which US text never uses, and buttons become their Shift-JIS pairs. The
+  launcher draws those glyphs in the matching cells of the US fonts, from each font's own letters.
+- Item names and descriptions are stored inverted (each byte XOR `FF`) in fixed fields, at the same
+  places on both discs. Only those fields change, and a field that the PAL disc leaves empty keeps the
+  US text:
+
+  | Items | File #1 US | File #2 US |
+  |---|---|---|
+  | Common | `itmsge.dat` | `pit_comn.dat`, member 4 |
+  | Of a scenario | `itmsgNNNe.dat` | `pit_sNNN.dat`, member 0 |
+  | Special | `spitem.dat` | `spitem2.dat` and `pit_comn.dat`, member 0 |
+
+  The PAL discs and File #2 US pack them in MOMO files, whose other members stay as they are.
+  The Spanish edition of File #2 keeps the item names in English and translates the descriptions.
+- Item descriptions stay within the widest US lines: 34 characters in the inventory and 37 for special
+  items. The File #1 PAL disc leaves single words of some special items on a line of their own, and they
+  rejoin the previous line. Two descriptions that are too wide for the US boxes are wrapped again.
+- Documents are stored inverted too, in `fileNNNe.dat` (File #1 US) and in member 1 of `pit_sNNN.dat`
+  (File #2 US) and of the PAL packages. Offsets delimit the title and the pages, so they are written again
+  for the Spanish text, and the members that follow in a package move with them. A document takes the title
+  and all the pages of the PAL disc, which can be more than on the US disc. Placeholders and two manuals of
+  File #2 that the US disc left in Japanese stay as they are. The game copies each page to a 256-byte
+  buffer, so a longer one stops the import; the longest Spanish page has 227 bytes. The Spanish edition of
+  File #2 keeps the document titles in English, except in the training.
+- File #2 units follow the PAL edition: `times` and `seconds` use short Spanish forms, and the
+  distance in the character log is shown in kilometers. The US game multiplies it by 0.62 to get
+  miles; `reo_distance_units.h` removes that step when the label is `km`. Older game builds keep the
+  label in miles.
+- The US scene texts are blank, and the File #2 US executable does not even load them: the two routines
+  that show them in the PAL one are empty. The scene files still hold the events, with the same slots and
+  times, so `reo_scene_subtitles_file2.h` fills those routines. It takes the texts from the overlay plan
+  and draws them with the game's message queue, at the PAL heights for one to four lines. The launcher's
+  Subtitles switch hides them. This works for asset packs that replace `dmNNN.bin` too; without a
+  replacement nothing is drawn.
+- The opening movie of a scenario starts counting subtitle frames before the movie is ready. The times on
+  the disc expect the voices about 40 frames into that count, but here the movie is ready in about 8, so
+  `reo_opening_clock.h` adds the difference to the frame that the subtitles use. Other scenes wait for
+  their movie and need no correction.
+- Executable strings come from the PAL executable (File #1) or `BIN/14.DAT` (File #2). Both editions
+  reach them through pointer tables, so `SpanishStrings.cs` pairs runs of US and PAL pointers. Texts
+  that fit in their US slot and its alignment padding are replaced there: 88 strings in File #1 and
+  224 in File #2.
+- The other texts are moved. The pointer in the US table gets a new text, so the same US string can
+  have a different translation in each message: 6 pointers in File #1 and 108 in File #2. Memory card
+  messages are moved as whole line lists, because the Spanish ones can have more lines: 51 in
+  File #1 and 67 in File #2. Game builds without `[EXECUTABLE-STRINGS-3]` only get the texts that fit.
+- The US menus of File #2 leave less room than the PAL ones, so the volume labels and the button names
+  of the controller screen use shorter wording.
+- These texts stay in English:
+  - names, scenario titles and everything else that the PAL edition also keeps in English;
+  - hard disk messages, which the PAL discs do not have;
+  - floor numbers, which match the signs and maps drawn in the US textures;
+  - statistics headings in File #2, whose `<...>` text counts as a formatting tag;
+  - text the US game assembles in another way: the File #2 event log, the help of the File #2 network
+    settings and the item requests of other characters in File #1;
+  - two File #2 messages whose PAL version uses other codes: saving the network file and "There is no
+    scenario save data present".

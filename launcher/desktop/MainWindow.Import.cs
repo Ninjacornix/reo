@@ -108,6 +108,7 @@ public partial class MainWindow {
         var failed = await Task.Run(() => GameRemoval.Remove(targets));
         settings.SetGameSource("");
         settings.SetImport("");
+        settings.SetGameLanguage("en");
         backgroundRemoving = false;
         discCheck = null;
         try {
@@ -190,6 +191,7 @@ public partial class MainWindow {
         RefreshGameSourceUi();
         RefreshOriginalAssetExportUi();
         RefreshGameFilesUi();
+        RefreshGameLanguageUi();
         ExistingBuildHint.Text = LocalBuildKit && OperatingSystem.IsLinux()
             ? "Choose " + LocalGameBuild.ExecutableName(settings.Game.Id) + " from a compatible launcher build. Keep its entire folder, including local-build.json and shaders. Your selected ISO or game PAK is still required."
             : LocalBuildKit

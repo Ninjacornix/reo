@@ -394,6 +394,15 @@ revalidates the complete plan and guest zeros, detects overlapping extents and
 applies changes only after validation. The launcher checks the new native marker
 before launching padded strings. Original game files are unchanged.
 
+`REOSTR3` is `REOSTR2` followed by text pointers, and needs `[EXECUTABLE-STRINGS-3]`. Only the game
+language uses it; packs keep the two formats above. Each record holds the address of a word in the
+executable's text tables, its original value and either one text or the lines of a message. The loader
+checks both values against the ELF and guest memory, bounds the text and compares its formatting codes
+with the original. It writes the texts to guest memory 0x78000-0x7FFFF and then changes the pointers.
+That range is kernel RAM on the console. The runtime's own pools end at 0x70000 and the kernel patches
+that both games install end at 0x76740. Memory from 0x80000 to 0xFFFFF is not free: both games write
+to it.
+
 `StaleImports` lists only recognized completed version-1 ISO and version-2 PAK
 imports under the selected game's own import directory. Selected folders and
 remembered sources/executables/cards are protected. Unknown files, bad receipts,

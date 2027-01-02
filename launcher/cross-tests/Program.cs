@@ -65,6 +65,7 @@ try{ExecutableStringTests.Run(Check);}catch(Exception e){failures.Add("Executabl
 try{ElfStringReferenceTests.Run(Check);}catch(Exception e){failures.Add("ElfStringReference: "+e);}
 try{OnlineOptionsTests.Run(Check);}catch(Exception e){failures.Add("OnlineOptions: "+e);}
 try{AssetPakTests.Run(Check);}catch(Exception e){failures.Add("AssetPak: "+e);}
+try{GameLanguageTests.Run(Check);}catch(Exception e){failures.Add("GameLanguage: "+e);}
 try{GamePakTests.Run(Check);}catch(Exception e){failures.Add("GamePak: "+e);}
 try{await BackgroundVideoTests.Run(Check);}catch(Exception e){failures.Add("BackgroundVideo: "+e);}
 try{await RandomizerSessionTests.Run(Check);}catch(Exception e){failures.Add("RandomizerSession: "+e);}
