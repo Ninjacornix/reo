@@ -58,6 +58,10 @@ jobs:
           build-ninja/ci/online-unlock-check | tee build-ninja/ci/source-reports/online-unlocks.log
       - name: Test mod-controlled message timing
         run: python tools/message_timing_check/run.py --compiler c++
+      - name: Test three-line scene subtitles
+        run: |
+          c++ -std=c++20 -O2 -DREO_GAME_FILE1 tools/scene_subtitle_check/check.cpp -o build-ninja/ci/scene-subtitle-check
+          build-ninja/ci/scene-subtitle-check | tee build-ninja/ci/source-reports/scene-subtitles.log
       - name: Test real UDP impairment fixture
         run: python -m unittest discover -s tools/netcode_lab -v
       - name: Test co-op automation guards

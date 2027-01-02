@@ -7,6 +7,7 @@
 #endif
 #if defined(REO_GAME_FILE1)
 #include "overrides/reo_mods.h"
+#include "overrides/reo_scene_subtitles.h"
 #endif
 #if defined(REO_GAME_FILE2)
 #include "overrides/reo_mods_file2.h"
@@ -1715,6 +1716,7 @@ int main(int argc, char* argv[]) {
         reo::audio::install(runtime);
         reo::widescreen::install(runtime);
         reo::subtitles::install(runtime);
+        reo::scene_subtitles::install(runtime);
     }
 #endif
 #ifdef _WIN32
