@@ -153,10 +153,30 @@ public sealed class GameSession {
         Directory.CreateDirectory(Logs);
         if (selectedAssetPaks.Count > 0 && !HasMarker(image, AssetPaks.Capability))
             throw new IOException("Asset packs need an updated game build. Rebuild or update the selected game.");
-        string assetPlan = await Task.Run(() => AssetPaks.Prepare(selectedAssetPaks, discRoot, selectedGame.Id, Logs, cancel: cancel), cancel);
+        bool translated = settings.GameLanguage() != "en";
+        if (translated && !HasMarker(image, AssetPaks.Capability))
+            throw new IOException("Game languages need an updated game build. Rebuild or update the selected game.");
+        if (translated && onlineEnvironment.Count > 0 && !HasMarker(image, GameLanguages.CoopCapability))
+            throw new IOException("Spanish in co-op needs an updated game build. Rebuild or update the selected game, or set its language to English.");
+        var language = translated ? await Task.Run(() => GameLanguages.Find(selectedGame.Id), cancel) : null;
+        if (translated && language == null)
+            throw new IOException("The imported Spanish text is missing or damaged. In Game files, set the game language to English and then to Spanish again.");
+        if (language != null && !HasMarker(image, SpanishStrings.KilometersCapability))
+            language = language.WithoutKilometers();
+        if (language != null && !HasMarker(image, ExecutableStrings.PointerCapability))
+            language = language.WithoutPointers();
+        if (language != null && selectedGame.Id == "file1" && !HasMarker(image, PlaceTexts.LoadMessageCapability))
+            language = language.WithoutLoadMessages();
+        if (language != null && !HasMarker(image, OverlayStrings.Capability))
+            language = language.WithoutOverlays();
+        if (language != null && selectedAssetPaks.Count > 0 && await Task.Run(() => MenuTextures.Replaced(language, selectedAssetPaks,
+                AssetPaks.Index(discRoot, selectedGame.Id, Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(discRoot)))!, "assets.json"), cancel)), cancel))
+            language = language.WithoutSprites();
+        string assetPlan = await Task.Run(() => AssetPaks.Prepare(selectedAssetPaks, discRoot, selectedGame.Id, Logs, cancel: cancel, language: language), cancel);
         string stringPlan = Path.Combine(Logs, ExecutableStrings.PlanName);
         if (File.Exists(stringPlan) && !HasMarker(image, ExecutableStrings.RequiredCapability(stringPlan)))
             throw new IOException("Executable string replacements need an updated game build. Rebuild or update the selected game.");
+        string overlayPlan = OverlayStrings.Prepare(language, selectedGame.Id, Logs);
         if (randomizerConfiguration != null) {
             File.WriteAllBytes(Path.Combine(Logs,"randomizer-session.json"),randomizerConfiguration);
             File.WriteAllText(Path.Combine(Logs,"randomizer-session.sha256"),RandomizerSession.Digest(randomizerConfiguration));
@@ -180,7 +200,10 @@ public sealed class GameSession {
         void Set(string key, string value) => start.Environment[key] = value;
         foreach (var pair in examineEnvironment) Set(pair.Key, pair.Value);
         if (assetPlan.Length != 0) Set("REO_ASSET_OVERLAY", assetPlan);
+        // Lets the plans of a language run in co-op; with asset packs they stay offline.
+        if (language != null && selectedAssetPaks.Count == 0) Set("REO_GAME_LANGUAGE", settings.GameLanguage());
         if (File.Exists(stringPlan)) Set("REO_EXECUTABLE_STRINGS", stringPlan);
+        if (overlayPlan.Length != 0) Set("REO_OVERLAY_STRINGS", overlayPlan);
         Set("REO_AUDIO_LEVELS", AudioLevels.From(settings).LaunchValue);
         Set("REO_SUBTITLES", settings.ShowSubtitles ? "1" : "0");
         // Modern camera: File #1 and File #2 builds that contain the native camera.

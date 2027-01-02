@@ -56,6 +56,26 @@ jobs:
         run: |
           c++ -std=c++17 -O2 tools/cheat_check/online_unlock_tests.cpp -o build-ninja/ci/online-unlock-check
           build-ninja/ci/online-unlock-check | tee build-ninja/ci/source-reports/online-unlocks.log
+      - name: Test character log distance units
+        run: |
+          c++ -std=c++20 -O2 tools/distance_units_check/check.cpp -o build-ninja/ci/distance-units-check
+          build-ninja/ci/distance-units-check | tee build-ninja/ci/source-reports/distance-units.log
+      - name: Test File #2 scene subtitles
+        run: |
+          c++ -std=c++20 -O2 -I. -DREO_GAME_FILE2 tools/scene_subtitle_check/file2_check.cpp -o build-ninja/ci/file2-scene-subtitle-check
+          build-ninja/ci/file2-scene-subtitle-check | tee build-ninja/ci/source-reports/file2-scene-subtitles.log
+      - name: Test opening subtitles
+        run: |
+          c++ -std=c++20 -O2 -DREO_GAME_FILE1 tools/scene_subtitle_check/opening_check.cpp -o build-ninja/ci/opening-subtitle-check
+          build-ninja/ci/opening-subtitle-check | tee build-ninja/ci/source-reports/opening-subtitles.log
+      - name: Test translated loading messages
+        run: |
+          c++ -std=c++20 -O2 tools/load_message_check/check.cpp -o build-ninja/ci/load-message-check
+          build-ninja/ci/load-message-check | tee build-ninja/ci/source-reports/load-messages.log
+      - name: Test translated overlay texts
+        run: |
+          c++ -std=c++20 -O2 -I. tools/overlay_strings_check/check.cpp -o build-ninja/ci/overlay-strings-check
+          build-ninja/ci/overlay-strings-check | tee build-ninja/ci/source-reports/overlay-strings.log
       - name: Test mod-controlled message timing
         run: python tools/message_timing_check/run.py --compiler c++
       - name: Test real UDP impairment fixture

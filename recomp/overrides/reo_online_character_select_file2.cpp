@@ -53,6 +53,7 @@
 // only the RULE / enter-room input handler is replaced while the selection is open.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "recomp/overrides/reo_overlay_strings.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -887,6 +888,8 @@ void npcLists(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
 void loadOverlay(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
     const uint32_t before = get32(rdram, OverlayBase + 4);
     sub_00134BC0_0x134bc0(rdram, ctx, runtime);
+    // The kept image has the texts and sprites of the chosen game language too.
+    reo::overlay_strings::patch(rdram);
     if (!enabled() || get32(rdram, OverlayBase) != OverlayMagic) return;
     const uint32_t loaded = get32(rdram, OverlayBase + 4);
     if (loaded == before) return;
