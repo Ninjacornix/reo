@@ -51,7 +51,7 @@ internal static class OverlayStrings {
     static readonly Regex UsHeading = new("\\A<c[0-9]>\u0081([\u0083\u0079])"),
                           PalHeading = new(@"\A(<c[0-9]>)[<\[](.*)[>\]](<c0>)\z");
 
-    static Edition For(string game) => game switch {
+    internal static Edition For(string game) => game switch {
         "file1" => new(
             [
                 new("SLES_515.89",
@@ -173,7 +173,11 @@ internal static class OverlayStrings {
                         new(0x26120, 0x6F60, 5), new(0x26140, 0x6F80, 6), new(0x26160, 0x6FC0, 7)
                     ],
                     [], [], [
+                        // Drawn on the same line as the next one.
+                        new("Al reproducir,", true, 0x260F4),
                         new("usa   o    para parar.", true, 0x260F8),
+                        new("   Al reproducir,", true, 0x26118),
+                        new(": Ant./Siguiente", true, 0x26120, 0x26140),
                         new("Cambiar categ.", true, 0x2610C), new("Elegir", true, 0x26110),
                         new("Atrás", true, 0x26114)
                     ], []),

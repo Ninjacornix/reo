@@ -868,6 +868,13 @@ internal static class GameLanguageTests {
                   worded.Count == 6 &&
                   Shown(worded.Single(text => text.Address == "0x00570100")) == "FIN",
               "A label replaces the PAL text of its table entry");
+        // Table entry and the characters that fit before the next text or the border of the box.
+        var collection = OverlayStrings.For("file2").Overlays[0].Labels;
+        check(((int Entry, int Room)[])[(0x260F4, 14), (0x26118, 17), (0x26120, 18),
+                                        (0x26140, 18)] is var places &&
+                  places.All(place => collection.Any(label => label.Us.Contains(place.Entry) &&
+                                                              label.Text.Length <= place.Room)),
+              "The help of the File #2 collection fits the US boxes");
         check(Rejects(() => Match(Edition(("seconds", 0x24)), us), "different"),
               "A US text without the expected words is refused");
         check(Rejects(() => Match(Edition(("%4d", 0x24)), us), "codes"),
