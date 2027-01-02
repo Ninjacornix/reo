@@ -24,6 +24,7 @@ internal static class GameLanguageTests {
         Strings(check);
         Pointers(check);
         Overlays(check);
+        Textures(check);
         Selection(check);
         string home =
             Path.Combine(Path.GetTempPath(), "reo-languages-" + Guid.NewGuid().ToString("N"));
@@ -821,6 +822,13 @@ internal static class GameLanguageTests {
         Word(us, 8, usBase);
         // US: two options, a gap, a pointer to another table and a label with a button mark.
         uint[] table = [usBase + 0x200, usBase + 0x210, 0, usBase + 0x100, usBase + 0x220];
+        // Two sprites (page, place in the atlas) and the place where the menu draws one of them.
+        uint[] usSprites = [0, 0x1028C070, 3, 0x10380000, 0x001C00DE],
+               palSprites = [0, 0x104080C0, 3, 0x10380000];
+        for (int i = 0; i < usSprites.Length; i++)
+            Word(us, 0x1C0 + 4 * i, usSprites[i]);
+        for (int i = 0; i < palSprites.Length; i++)
+            Word(pal, 0x40 + 4 * i, palSprites[i]);
         for (int i = 0; i < table.Length; i++)
             Word(us, 0x100 + 4 * i, table[i]);
         Word(us, 0x180, 0x3F1EB852);
@@ -843,14 +851,15 @@ internal static class GameLanguageTests {
             new([new("PAL.DAT", "", palBase)],
                 [new("US.DAT", 2, usBase, 0x200, [new(0x100, 0, 5)], [new(0x240, 0x20)],
                      [new(0x280, false, words)], [new(" S\u00CD", false, 0x2A0), ..labels],
-                     [new(0x180, 0x3F1EB852, 0x3F800000)])]);
+                     [new(0x180, 0x3F1EB852, 0x3F800000)], [new(0x1C0, 0x40, 4)],
+                     [new(0x1D0, (222, 28), (213, 28))])]);
         var edition = Edition(("hours", 0x24), ("minutes", 0x28));
         List<OverlayText> Match(OverlayStrings.Edition source, byte[] image) =>
             OverlayStrings.Match(source, _ => image, _ => pal);
         string Shown(OverlayText value) =>
             Encoding.Latin1.GetString(Convert.FromHexString(value.TextHex));
         var menu = Match(edition, us);
-        check(menu.Count == 6 && menu[0].Address == "0x00570100" &&
+        check(menu.Count == 8 && menu[0].Address == "0x00570100" &&
                   menu[0].Target == "0x00570200" && Shown(menu[0]) == "SALIR" &&
                   menu[0].Kind == OverlayStrings.PointerKind,
               "Overlay tables take the Spanish texts and skip names, gaps and other tables");
@@ -863,9 +872,15 @@ internal static class GameLanguageTests {
         check(menu[5] is { Kind : OverlayStrings.WordKind, Target : "0x3F1EB852",
                              TextHex : "0x3F800000" },
               "The distance factor changes with its label");
+        check(menu[6] is { Kind : OverlayStrings.SpriteKind, Address : "0x005701C4",
+                             Target : "0x1028C070", TextHex : "0x104080C0" },
+              "Sprites take the place their word has in the PAL texture");
+        check(menu[7] is { Kind : OverlayStrings.SpriteKind, Address : "0x005701D0",
+                             Target : "0x001C00DE", TextHex : "0x001C00D5" },
+              "Words that the PAL game centers get the Spanish position");
         labels = [new("FIN", true, 0x100)];
         check(Match(Edition(("hours", 0x24), ("minutes", 0x28)), us) is var worded &&
-                  worded.Count == 6 &&
+                  worded.Count == 8 &&
                   Shown(worded.Single(text => text.Address == "0x00570100")) == "FIN",
               "A label replaces the PAL text of its table entry");
         // Table entry and the characters that fit before the next text or the border of the box.
@@ -875,6 +890,9 @@ internal static class GameLanguageTests {
                   places.All(place => collection.Any(label => label.Us.Contains(place.Entry) &&
                                                               label.Text.Length <= place.Room)),
               "The help of the File #2 collection fits the US boxes");
+        check(OverlayStrings.For("file2").Overlays[1].Sprites.All(
+                  table => table.Us + 4 * table.Count <= 0x200FA8 || table.Us >= 0x200FB8),
+              "File #2 keeps the US cross and circle");
         check(Rejects(() => Match(Edition(("seconds", 0x24)), us), "different"),
               "A US text without the expected words is refused");
         check(Rejects(() => Match(Edition(("%4d", 0x24)), us), "codes"),
@@ -893,7 +911,16 @@ internal static class GameLanguageTests {
                   OverlayStrings.Unpack(us) == us,
               "Damaged overlays are refused and plain ones are read as they are");
 
-        var language = Language([]) with { Overlays = menu };
+        PreparedAsset Asset(string name) => new("NETBIO00.DAT/0/1", name, 1, "", "", "language-es");
+        var language = Language([]) with {
+            Overlays = menu, Files = [Asset("romdata_usa.afs/cockpit.tex"), Asset("r001.afs/r001u.bin")]
+        };
+        check(language.WithoutOverlays() is { Overlays.Count : 0 } older &&
+                  older.Files.Single().File == "r001.afs/r001u.bin",
+              "Builds that cannot move the sprites keep the US textures");
+        check(language.WithoutSprites() is { Overlays.Count : 6, Files.Count : 1 } packed0 &&
+                  packed0.Overlays.All(text => text.Kind != OverlayStrings.SpriteKind),
+              "An asset pack with its own texture keeps the US sprites");
         string folder =
             Path.Combine(Path.GetTempPath(), "reo-overlays-" + Guid.NewGuid().ToString("N"));
         try {
@@ -904,17 +931,39 @@ internal static class GameLanguageTests {
             byte[] plan = File.ReadAllBytes(OverlayStrings.Prepare(language, "file1", folder));
             byte[] first = [0, 0, 0, 0, 0, 1, 0x57, 0, 0, 2, 0x57, 0, 4, 0, 0, 0, ..Us("EXIT"),
                             5, 0, 0, 0, ..Us("SALIR")];
-            byte[] last = [2, 0, 0, 0, 0x80, 1, 0x57, 0, 0x52, 0xB8, 0x1E, 0x3F, 0, 0, 0x80, 0x3F];
+            byte[] last = [2, 0, 0, 0, 0x80, 1, 0x57, 0, 0x52, 0xB8, 0x1E, 0x3F, 0, 0, 0x80, 0x3F,
+                           2, 0, 0, 0, 0xC4, 1, 0x57, 0, 0x70, 0xC0, 0x28, 0x10, 0xC0, 0x80, 0x40, 0x10,
+                           2, 0, 0, 0, 0xD0, 1, 0x57, 0, 0xDE, 0, 0x1C, 0, 0xD5, 0, 0x1C, 0];
             check(plan.AsSpan(0, 28).SequenceEqual(
                       (byte[])[..Us("REOOVL1\0"), 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0x57, 0, 2, 0, 0,
                                0, 0, 0, 0x40, 0]) &&
-                      plan[28] == 6 && plan.AsSpan(32, first.Length).SequenceEqual(first) &&
+                      plan[28] == 8 && plan.AsSpan(32, first.Length).SequenceEqual(first) &&
                       plan.AsSpan(plan.Length - last.Length).SequenceEqual(last),
                   "The overlay plan has the layout the game build reads");
         } finally {
             if (Directory.Exists(folder))
                 Directory.Delete(folder, true);
         }
+    }
+    // Two small TIM2 textures, packed with literals only.
+    static byte[] Atlas(byte color, int second = 0x100) {
+        var data = new byte[0x200];
+        foreach (int at in (int[])[0, second]) {
+            "TIM2"u8.CopyTo(data.AsSpan(at));
+            data[at + 0x90] = color;
+        }
+        return [..data.Chunk(32).SelectMany(items => (byte[])[0, 0, ..items]), 0, 0x80, 0, 8];
+    }
+    static void Textures(Action<bool, string> check) {
+        const string cockpit = "romdata_usa.afs/cockpit.tex";
+        check(MenuTextures.IsTexture(cockpit) && !MenuTextures.IsTexture("romdata_usa.afs/esrb.tm2"),
+              "Only the textures with Spanish sprites are replaced");
+        byte[] us = Atlas(1), pal = Atlas(2);
+        check(MenuTextures.Take(us, pal) == pal, "The PAL texture is used as it is");
+        check(Rejects(() => MenuTextures.Take(us, Atlas(2, 0x110)), "layout") &&
+                  Rejects(() => MenuTextures.Take(us, pal[..^ 4]), "damaged") &&
+                  Rejects(() => MenuTextures.Take(us, null), "missing"),
+              "A PAL texture with another layout is refused");
     }
     static ImportedLanguage
     Language(List<ExecutableStringReplacement> strings) => new("", 0, 0, 0, true, [], strings, [], []);
@@ -951,6 +1000,7 @@ internal static class GameLanguageTests {
         check(layer.Select(file => file.Path).Order().SequenceEqual([
             "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", "NETBIO00.DAT/1/5", ..loose,
             "NETBIO00.DAT/2/0", "NETBIO00.DAT/2/1", "NETBIO00.DAT/2/2", "NETBIO00.DAT/2/3",
+            "NETBIO00.DAT/2/4",
             ..collection
         ]) && layer.All(file => Path.IsPathFullyQualified(file.File) &&
                                 file.Size == new FileInfo(file.File).Length &&
@@ -959,6 +1009,11 @@ internal static class GameLanguageTests {
         check(AssetPaks.LanguageLayer(language, index, data, ["NETBIO00.DAT/1/0"])
                   .All(file => file.Path != "NETBIO00.DAT/1/0"),
               game + " lets an asset pack replace a language file");
+        var pack = new InstalledAssetPak(
+            "", new() { Replace = { new() { Path = "NETBIO00.DAT/romdata_usa.afs/cockpit.tex" } } }, "");
+        check(MenuTextures.Replaced(language, [pack], index) &&
+                  !MenuTextures.Replaced(language, [], index),
+              game + " notices an asset pack that replaces a translated texture");
         check(AssetPaks.LanguageLayer(null, index, data, []).Count == 0,
               game + " replaces nothing in English");
         var other =
@@ -998,6 +1053,7 @@ internal static class GameLanguageTests {
         if (game == "file1")
             room = [..room, ("file001e.dat", usFiles), ("map001e.dat", usMap),
                     ("dlmsg001.dat", usLoad)];
+        byte[] usAtlas = Atlas(1), palAtlas = Atlas(2);
         byte[] usEvents = RowFile(64, "Used key."), palEvents = RowFile(64, "Us\u00F3 llave."),
                usNotices = RowFile(256, "New!\n"), palNotices = RowFile(256, "\u00A1Nuevo!\n");
         File.WriteAllBytes(
@@ -1005,12 +1061,15 @@ internal static class GameLanguageTests {
             Afs(("other.bin", [1]), ("r001.afs", Afs(room)),
                 ("romdata_usa.afs",
                  Afs((textFont, SyntheticFont()), ("d20go04.bin", SyntheticFont()),
-                     ("evelist.dat", usEvents), ("newfact.dat", usNotices))),
+                     ("evelist.dat", usEvents), ("newfact.dat", usNotices),
+                     ("cockpit.tex", usAtlas))),
                 ("rfff.afs",
                  Afs((game == "file2" ? "gallery.dat" : "other.dat", UsCollection)))));
         (string, byte[])[] palRecords =
-            game == "file1" ? [("evlist_s.dat", palEvents), ("nwfact_s.dat", palNotices)]
-                            : [("evelist_spa.dat", palEvents), ("newfact_spa.dat", palNotices)];
+            game == "file1" ? [("evlist_s.dat", palEvents), ("nwfact_s.dat", palNotices),
+                               ("cockpit_s.tex", palAtlas)]
+                            : [("evelist_spa.dat", palEvents), ("newfact_spa.dat", palNotices),
+                               ("cockpit_spa.tex", palAtlas)];
         string english = game == "file1" ? "_e" : "_en", spanish = game == "file1" ? "_s" : "_sp";
         byte[] palArchive =
             Afs(("r001.afs", Afs(($"spm010000{english}.bin", TextTables.Write([Slot(0, "Go!")])),
@@ -1038,7 +1097,7 @@ internal static class GameLanguageTests {
         var imported = Ensure(iso);
         check(!imported.Reused && imported.Translated == (game == "file1" ? 11 : 18) &&
                   imported.Untranslated == (game == "file1" ? 3 : 4) &&
-                  imported.Tables == (game == "file1" ? 9 : 7),
+                  imported.Tables == (game == "file1" ? 10 : 8),
               game + " imports the tables the PAL disc translates");
         byte[] Cached(string name) =>
             File.ReadAllBytes(Path.Combine(imported.Root, "r001.afs", name));
@@ -1072,6 +1131,9 @@ internal static class GameLanguageTests {
                                    : Record("rfff.afs", "gallery.dat", UsCollection,
                                             PalCollection)),
               game + " caches the events, notices and collection in Spanish");
+        check(File.ReadAllBytes(Path.Combine(imported.Root, "romdata_usa.afs", "cockpit.tex"))
+                  .SequenceEqual(palAtlas),
+              game + " caches the texture of the status screen in Spanish");
         check(Cached("spm010000.bin")
                   .SequenceEqual(TextTables.Write(
                       [new(["\u00CFVamos!\n"], Effects(5)), Slot(6, "Wait")])),

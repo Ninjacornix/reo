@@ -13,7 +13,12 @@ public sealed record ImportedLanguage(string Root, int Tables, int Translated, i
     // Builds that cannot move texts only replace the ones that fit.
     internal ImportedLanguage WithoutPointers() => this with { Pointers = [] };
     // Builds that cannot change the overlays keep those menus in English.
-    internal ImportedLanguage WithoutOverlays() => this with { Overlays = [] };
+    internal ImportedLanguage WithoutOverlays() => WithoutSprites() with { Overlays = [] };
+    // The texture and the places of its words go together.
+    internal ImportedLanguage WithoutSprites() => this with {
+        Files = Files.Where(file => !MenuTextures.IsTexture(file.File)).ToList(),
+        Overlays = Overlays.Where(text => text.Kind != OverlayStrings.SpriteKind).ToList()
+    };
     // Builds without the kilometer conversion keep the US label, which matches their number.
     internal ImportedLanguage WithoutKilometers() => this with {
         Strings =
@@ -33,7 +38,7 @@ public static class GameLanguages {
     internal const string CoopCapability = "[GAME-LANGUAGE-1]";
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 10; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 11; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
                           string TableSuffix, string[] Fonts, CalloutTexts.Edition Callouts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
@@ -105,6 +110,7 @@ public static class GameLanguages {
                                        DocumentTexts.Source(file) != null ||
                                        PlaceTexts.Source(file) != null ||
                                        RecordTexts.IsRecord(file) ||
+                                       MenuTextures.IsTexture(file) ||
                                        CalloutTexts.IsCallout(file);
 
     static ImportedLanguage Imported(string root, Receipt receipt, bool reused) =>
@@ -167,7 +173,8 @@ public static class GameLanguages {
         var others = us.Keys.Where(name => !CalloutTexts.IsCallout(name));
         var palNames = others.ToDictionary(name => name, name => {
             if ((ItemTexts.Source(name)?.File ?? DocumentTexts.Source(name)?.File ??
-                 PlaceTexts.Source(name) ?? RecordTexts.Source(game, name)) is {} package)
+                 PlaceTexts.Source(name) ?? RecordTexts.Source(game, name) ??
+                 MenuTextures.Source(game, name)) is {} package)
                 return package;
             var match = UsTable.Match(name);
             return match.Groups["room"].Value + match.Groups["stem"].Value + edition.TableSuffix +
@@ -229,6 +236,8 @@ public static class GameLanguages {
             return new(merge.Translated == 0 ? us : TextTables.Write(merge.Slots), merge.Translated,
                        merge.Untranslated);
         }
+        if (MenuTextures.IsTexture(name))
+            return new(MenuTextures.Take(us, pal), 0, 0);
         var file = new ItemMerge(us, 0, 0);
         void Add(ItemMerge part) => file =
             new(part.Data, file.Translated + part.Translated, file.Untranslated + part.Untranslated);

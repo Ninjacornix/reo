@@ -7,7 +7,8 @@ using System.Text.RegularExpressions;
 namespace Outbreak.Launcher;
 
 // A text of a code overlay (BIN/N.DAT): a table entry (pointer), a text whose address is part of
-// the code (text), or a number that must match its label (word, with both values in hexadecimal).
+// the code (text), a number that must match its label (word) or the place of a word drawn in a texture
+// (sprite), these two with both values in hexadecimal.
 public sealed class OverlayText {
     public uint Overlay { get; set; }
     public string Kind { get; set; } = "";
@@ -24,7 +25,8 @@ public sealed class OverlayText {
 internal static class OverlayStrings {
     internal const string Capability = "[OVERLAY-STRINGS-1]";
     internal const string PlanName = "overlay-strings.bin";
-    internal const string PointerKind = "pointer", TextKind = "text", WordKind = "word";
+    internal const string PointerKind = "pointer", TextKind = "text", WordKind = "word",
+                          SpriteKind = "sprite";
     // Copies repeats the same PAL run every Stride bytes of the US table.
     internal sealed record Run(int Us, int Pal, int Count, int File = 0, int Copies = 1,
                                int Stride = 0);
@@ -36,9 +38,14 @@ internal static class OverlayStrings {
     // each title at a place chosen for the length of the US one, and color the answers by position.
     internal sealed record Label(string Text, bool Pointer, params int[] Us);
     internal sealed record Number(int Us, uint Value, uint Replacement);
+    // Words of the tables that say where each sprite is in its texture and on the screen.
+    internal sealed record Sprites(int Us, int Pal, int Count, int File = 0);
+    // Two halfwords of those tables with a value of their own.
+    internal sealed record Place(int Us, (int, int) Value, (int, int) Replacement);
     // Pointers below Texts lead to other tables.
     internal sealed record Overlay(string File, uint Id, uint Base, int Texts, Run[] Runs,
-                                   Whole[] Whole, Words[] Words, Label[] Labels, Number[] Numbers);
+                                   Whole[] Whole, Words[] Words, Label[] Labels, Number[] Numbers,
+                                   Sprites[] Sprites, Place[] Places);
     internal sealed record PalFile(string Name, string Sha256, uint Base);
     internal sealed record Edition(PalFile[] Files, Overlay[] Overlays);
     const int MaximumSize = 4 * 1024 * 1024;
@@ -57,7 +64,9 @@ internal static class OverlayStrings {
                 new("SLES_515.89",
                     "04351cac10215b199c94752b4b45a4207fe9b58cad55e8d38c5687515d5782d3", 0xFFE80),
                 new("BIN/1.DAT",
-                    "33be9b896ed8e1c830b51a5d36ad3fcc67daa2ff56e62c5d8e1b4125a6fabf07", 0x52C000)
+                    "33be9b896ed8e1c830b51a5d36ad3fcc67daa2ff56e62c5d8e1b4125a6fabf07", 0x52C000),
+                new("BIN/2.DAT",
+                    "70bd77d5870dbdfdd8e06d1d8bd5f69bb80fee03890927525cf039b40979ec10", 0x52C000)
             ],
             [
                 new("BIN/1.DAT", 2, 0x570000, 0x20880,
@@ -133,7 +142,7 @@ internal static class OverlayStrings {
                         new("AJUS. PANTALLA", true, 0x1A1C0, 0x1A1E0, 0x1A2E0),
                         new("GUARDADO", true, 0x1A1C4, 0x1A1E4, 0x1A320)
                     ],
-                    [new(0x21B50, MilesPerKilometer, One)]),
+                    [new(0x21B50, MilesPerKilometer, One)], [], []),
                 new("BIN/2.DAT", 3, 0x570000, 0x198540,
                     [
                         new(0x19D4D8, 0x1061C4, 1), new(0x1C3AB0, 0x106450, 8),
@@ -155,17 +164,32 @@ internal static class OverlayStrings {
                         new(" SÍ", false, 0x1D2E10), new(" SÍ/", false, 0x1D2E20),
                         new(" SÍ/NO", true, 0x1C44A0)
                     ],
-                    []),
+                    [],
+                    [
+                        new(0x1C2B40, 0x1C64E0, 284, 2), new(0x1C3074, 0x1C6A14, 6, 2),
+                        new(0x1C344C, 0x1C6E2C, 12, 2), new(0x1C3524, 0x1C6F04, 31, 2)
+                    ],
+                    [
+                        ..Tabs(0x1C30AC),
+                        // PAUSE and OPTIONS as in File #2: the PAL File #1 draws part of the glow of
+                        // one behind the other menus, and an empty place for the other one.
+                        new(0x1C2F44, (0x3028, 0x1010), (0x3030, 0x1006)),
+                        new(0x1C2FAC, (0xE080, 0x1038), (0xC070, 0x1048))
+                    ]),
                 new("BIN/9.DAT", 9, 0x810000, 0x189C0, [new(0x1AAE0, 0x1061C4, 1)], [],
                     [
                         new(0x1B960, false, ("RANK", 0x1061C0)),
                         new(0x1B9E0, false, ("COMPLETION RATIO     ", 0x1061C8))
                     ],
-                    [], [])
+                    [], [], [], [])
             ]),
         "file2" => new(
-            [new("BIN/14.DAT",
-                 "623b46b0c89983003c1338b6be1f29260b7b1d2cd8dc9b3565146e5c3bf7e2bd", 0x875A00)],
+            [
+                new("BIN/14.DAT",
+                    "623b46b0c89983003c1338b6be1f29260b7b1d2cd8dc9b3565146e5c3bf7e2bd", 0x875A00),
+                new("BIN/2.DAT",
+                    "14441b4259ba482d7362b3cf22cbdffaa93e374979c2ae2ac43616e0a0d2bbb6", 0x5AC300)
+            ],
             [
                 new("BIN/1.DAT", 2, 0x58D000, 0x29BC8,
                     [
@@ -180,11 +204,27 @@ internal static class OverlayStrings {
                         new(": Ant./Siguiente", true, 0x26120, 0x26140),
                         new("Cambiar categ.", true, 0x2610C), new("Elegir", true, 0x26110),
                         new("Atrás", true, 0x26114)
-                    ], []),
-                new("BIN/2.DAT", 3, 0x58D000, 0x1D67C0, [], [new(0x217778, 0xA60)], [], [], [])
+                    ], [], [], []),
+                new("BIN/2.DAT", 3, 0x58D000, 0x1D67C0, [], [new(0x217778, 0xA60)], [], [], [],
+                    [
+                        // All but the cross and the circle, which trade their numbers in the PAL
+                        // File #2 and are at the same place in both textures.
+                        new(0x200EF0, 0x2059B0, 46, 1), new(0x200FB8, 0x205A78, 234, 1),
+                        new(0x201424, 0x205F24, 6, 1),
+                        new(0x2018D4, 0x206454, 31, 1)
+                    ],
+                    Tabs(0x20145C))
             ]),
         _ => throw new ArgumentException("Unknown game", nameof(game))
     };
+
+    // ITEM, SPECIAL and FILE in the status screen. The PAL games center each word in its 80-pixel tab
+    // with the width it has in the language; these are the results for Spanish.
+    static Place[] Tabs(int us) => [
+        new(us + 4, (222, 28), (213, 28)), new(us + 8, (40, 16), (70, 16)),
+        new(us + 28, (293, 28), (285, 28)), new(us + 32, (56, 16), (88, 16)),
+        new(us + 52, (385, 28), (367, 28)), new(us + 56, (32, 16), (70, 16))
+    ];
 
     internal static List<OverlayText> Read(string data, string game, DiscImage disc,
                                            CancellationToken cancel) {
@@ -258,14 +298,23 @@ internal static class OverlayStrings {
                         _ => TextTables.Convert(
                             Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(label.Text))));
                 }
-            foreach (var number in overlay.Numbers) {
-                if (U32(us, number.Us) != number.Value)
+            void Change(string kind, int at, uint value, uint replacement) {
+                if (U32(us, at) != value)
                     throw new InvalidDataException("The imported US game has a different " +
                                                    overlay.File + ".");
-                result.Add(new() { Overlay = overlay.Id, Kind = WordKind,
-                                   Address = Hex(overlay.Base + (uint)number.Us),
-                                   Target = Hex(number.Value), TextHex = Hex(number.Replacement) });
+                if (value != replacement)
+                    result.Add(new() { Overlay = overlay.Id, Kind = kind,
+                                       Address = Hex(overlay.Base + (uint)at), Target = Hex(value),
+                                       TextHex = Hex(replacement) });
             }
+            foreach (var number in overlay.Numbers)
+                Change(WordKind, number.Us, number.Value, number.Replacement);
+            foreach (var table in overlay.Sprites)
+                for (int at = 0; at < 4 * table.Count; at += 4)
+                    Change(SpriteKind, table.Us + at, U32(us, table.Us + at),
+                           U32(pal[table.File].Data, table.Pal + at));
+            foreach (var place in overlay.Places)
+                Change(SpriteKind, place.Us, Halves(place.Value), Halves(place.Replacement));
         }
         Validate(result);
         return result;
@@ -285,9 +334,9 @@ internal static class OverlayStrings {
 
     // Some overlays are packed: after every 16-bit control word come 16 items, a literal halfword
     // or a copy of earlier ones (tools/overlay_extract.py describes the format).
-    internal static byte[] Unpack(byte[] data) {
-        if (data.Length < 2 || data[0] != 2 || data[1] != 0)
-            return data;
+    internal static byte[] Unpack(byte[] data) =>
+        data.Length < 2 || data[0] != 2 || data[1] != 0 ? data : Expand(data);
+    internal static byte[] Expand(byte[] data) {
         var output = new List<byte>(data.Length * 2);
         int at = 0;
         ushort Next() {
@@ -324,10 +373,10 @@ internal static class OverlayStrings {
             value.All(char.IsAsciiHexDigit);
         var seen = new HashSet<(uint, uint)>();
         foreach (var text in texts ?? throw new IOException("Overlay texts are missing."))
-            if (text is not { Kind : PointerKind or TextKind or WordKind } ||
+            if (text is not { Kind : PointerKind or TextKind or WordKind or SpriteKind } ||
                 !seen.Add((text.Overlay, ExecutableStrings.Address(text.Address))) ||
                 ExecutableStrings.Address(text.Target) == 0 ||
-                (text.Kind == WordKind ? ExecutableStrings.Address(text.TextHex) == 0
+                (text.Kind is WordKind or SpriteKind ? ExecutableStrings.Address(text.TextHex) == 0
                                        : !IsHex(text.OriginalHex, 1024) ||
                                              !IsHex(text.TextHex, 1024)))
                 throw new IOException("Invalid overlay text.");
@@ -360,10 +409,11 @@ internal static class OverlayStrings {
             output.Write(MaximumSize);
             output.Write(group.Count());
             foreach (var text in group) {
-                output.Write(Array.IndexOf([PointerKind, TextKind, WordKind], text.Kind));
+                bool word = text.Kind is WordKind or SpriteKind;
+                output.Write(word ? 2 : text.Kind == TextKind ? 1 : 0);
                 output.Write(ExecutableStrings.Address(text.Address));
                 output.Write(ExecutableStrings.Address(text.Target));
-                if (text.Kind == WordKind) {
+                if (word) {
                     output.Write(ExecutableStrings.Address(text.TextHex));
                     continue;
                 }
@@ -379,6 +429,7 @@ internal static class OverlayStrings {
         Regex.Matches(text, "<[a-z][0-9]+>")
             .Concat(Regex.Matches(text, "%[-+ #0]*[0-9]*(?:\\.[0-9]+)?[a-zA-Z%]"))
             .Select(match => match.Value);
+    static uint Halves((int Low, int High) value) => (uint)(value.High << 16 | value.Low);
     static string Hex(uint value) => $"0x{value:X8}";
     static string Bytes(string text) =>
         Convert.ToHexString(Encoding.Latin1.GetBytes(text)).ToLowerInvariant();

@@ -6,8 +6,9 @@ from the player's own PAL disc and keep it in its storage folder. No game text i
 Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`),
 inventory and special items, the documents of the FILE screen, the names on the map, the messages
 shown while a scene loads, the events of each scenario, the notices of unlocked extras, the File #2
-collection, part of the lines that characters say during play, and most of the prompts and menus
-stored in the executable and in its code overlays. Everything else stays in English.
+collection, part of the lines that characters say during play, most of the prompts and menus
+stored in the executable and in its code overlays, and the words drawn in the texture of the status
+screen and the map. Everything else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -28,12 +29,12 @@ files without reading the disc.
 
 ## Stored files
 
-`game-languages/<game>/es/` holds the tables, the item, document, map, loading message, event, notice, collection and character line files, the two text fonts and `language.json`. For each file
+`game-languages/<game>/es/` holds the tables, the item, document, map, loading message, event, notice, collection and character line files, the menu texture, the two text fonts and `language.json`. For each file
 the receipt lists the index path in the US archive (the same paths as
 [asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
 holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
 moved texts the pointer, its US value and the Spanish lines. The texts of the code overlays have their
-overlay, address, US text and Spanish text. "Remove game" deletes the folder.
+overlay, address, US text and Spanish text, and the places of the sprites have both values. "Remove game" deletes the folder.
 
 ## Launch
 
@@ -139,12 +140,24 @@ packs cannot change. In English nothing is added to any plan.
 - The US menus draw each title at a fixed place and color the answers by position, so a few labels use
   shorter or padded wording. The character log of File #1 shows kilometers like the PAL edition: the US
   factor of 0.62 is a number in the overlay and changes with its label.
+- The words of the status screen, the map and the pause title are sprites of `cockpit.tex`: the tabs,
+  the conditions, the legend of the map and its help. `MenuTextures.cs` takes the PAL texture as it is, and
+  checks that its images are at the offsets that the US executable uses. The PAL artists moved the
+  words, so `OverlayStrings.cs` also brings the table that says where each sprite is in the texture, and
+  the places of those that are drawn somewhere else: 58 words in File #1 and 41 in File #2. The plan of
+  the overlay texts carries them, so no game build changes, and builds without `[OVERLAY-STRINGS-1]`
+  keep the US texture. An asset pack that replaces `cockpit.tex` keeps the US places too.
+- The cross and circle sprites have their numbers traded in the PAL File #2, so that game keeps the US
+  ones; otherwise every menu would show the wrong button.
+- The PAL games center the three tabs of the status screen with code of their own. Their results for
+  Spanish are written as fixed places. The legend of the map shows the PAL icons instead of the initials
+  of the English words, and "MUNICIÒN" has the wrong accent on the PAL discs.
 - The PAL edition does not warn that temporary data is deleted even when the player answers no. The
   US game does delete it, so that warning is translated here.
 - These texts stay in English:
   - names, scenario titles and everything else that the PAL edition also keeps in English;
   - hard disk messages and online menus and records, which the PAL discs do not have;
-  - words drawn in textures, like the main menu and the tabs;
+  - words drawn in other textures, like the main menu, the character selection and the results;
   - in File #1, "No key goals have been completed.", "Select LOAD GAME to continue game next time." and where
     some purchased characters are available, which the PAL edition does not have;
   - floor numbers, which match the signs and maps drawn in the US textures;

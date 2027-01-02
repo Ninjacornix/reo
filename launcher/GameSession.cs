@@ -165,6 +165,9 @@ public sealed class GameSession {
             language = language.WithoutLoadMessages();
         if (language != null && !HasMarker(image, OverlayStrings.Capability))
             language = language.WithoutOverlays();
+        if (language != null && selectedAssetPaks.Count > 0 && await Task.Run(() => MenuTextures.Replaced(language, selectedAssetPaks,
+                AssetPaks.Index(discRoot, selectedGame.Id, Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(discRoot)))!, "assets.json"), cancel)), cancel))
+            language = language.WithoutSprites();
         string assetPlan = await Task.Run(() => AssetPaks.Prepare(selectedAssetPaks, discRoot, selectedGame.Id, Logs, cancel: cancel, language: language), cancel);
         string stringPlan = Path.Combine(Logs, ExecutableStrings.PlanName);
         if (File.Exists(stringPlan) && !HasMarker(image, ExecutableStrings.RequiredCapability(stringPlan)))
