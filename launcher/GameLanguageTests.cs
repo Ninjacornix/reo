@@ -1,0 +1,997 @@
+using System.Buffers.Binary;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Outbreak.Launcher;
+
+// Synthetic discs and text only: no commercial ISO is needed.
+internal static class GameLanguageTests {
+    static readonly byte[] PalElf = Encoding.ASCII.GetBytes("synthetic PAL executable");
+
+    internal static void Run(Action<bool, string> check) {
+        Tables(check);
+        Merging(check);
+        Items(check);
+        ItemPackages(check);
+        Documents(check);
+        DocumentPackages(check);
+        Places(check);
+        PlacePackages(check);
+        Records(check);
+        Fonts(check);
+        Strings(check);
+        Pointers(check);
+        Selection(check);
+        string home =
+            Path.Combine(Path.GetTempPath(), "reo-languages-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        try {
+            Importing(check, home, "file1", "SLES_515.89", "SLUS_207.65", "s", "s20le04.bin");
+            Importing(check, home, "file2", "SLES_533.19", "SLUS_209.84", "_spa", "d20le04.bin");
+        } finally {
+            Directory.Delete(home, true);
+        }
+    }
+
+    static byte[] Effects(byte value) => Enumerable.Repeat(value, 16).ToArray();
+    static TextSlot Slot(byte effects, params string[] lines) =>
+        new(lines.Select(line => Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(line))).ToArray(),
+            Effects(effects));
+    static bool Rejects(Action action, params string[] parts) {
+        try {
+            action();
+            return false;
+        } catch (Exception error) when (error is IOException or InvalidDataException) {
+            return parts.All(error.Message.Contains);
+        }
+    }
+
+    static void Tables(Action<bool, string> check) {
+        // Two slots, "Hi" and an empty one, laid out by hand.
+        byte[] table = [
+            32,          0,  0,         0,         20, 0, 0, 0, 1, 0,  0,
+            0,           24, 0,         0,         0,  0, 0, 0, 0, 24, 0,
+            0,           0,  (byte)'H', (byte)'i', 0,  0, 0, 0, 0, 0,  ..Effects(7),
+            ..Effects(9)
+        ];
+        // The writer packs texts tightly, so the four spare bytes above are not reproduced.
+        byte[] packed = [28, ..table[1..28], ..Effects(7), ..Effects(9)];
+        var slots = TextTables.Read(packed);
+        check(slots.Count == 2 && slots[0].Lines.SequenceEqual(["Hi"]) &&
+                  slots[1].Lines.Length == 0 && slots[0].Effects.SequenceEqual(Effects(7)) &&
+                  slots[1].Effects.SequenceEqual(Effects(9)),
+              "Text tables expose each slot's lines and effects");
+        check(TextTables.Write(slots).SequenceEqual(packed),
+              "An unchanged text table is written back byte for byte");
+        check(TextTables.Read(table).Count == 2,
+              "Padding between the texts and the effects is accepted");
+        var missing = new List<TextSlot> { new(["A"], Effects(1)), new([], Effects(2), 3) };
+        byte[] withMissing = TextTables.Write(missing);
+        BinaryPrimitives.WriteUInt32LittleEndian(withMissing.AsSpan(12), 0xFFFFFF);
+        check(TextTables.Read(withMissing)[1] is { MissingLines : 3, Lines.Length : 0 },
+              "Slots whose line list is absent keep their declared line count");
+        check(TextTables.Read([]).Count == 0, "An empty file is an empty table");
+        check(Rejects(() => TextTables.Read(packed[..^ 1])) &&
+                  Rejects(() => TextTables.Read([0xFF, 0xFF, 0xFF, 0xFF, 0, 0])),
+              "Truncated and malformed text tables are rejected");
+        byte[] badPointer = packed.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(badPointer.AsSpan(20), 0x7FFFFFFF);
+        check(Rejects(() => TextTables.Read(badPointer)),
+              "Text pointers outside the table are rejected");
+        check(Rejects(() => TextTables.Write([new([new string('x', 0x10000)], Effects(0))])),
+              "Tables larger than the game's 64 KiB buffer are rejected");
+    }
+
+    static void Merging(Action<bool, string> check) {
+        List<TextSlot> us = [
+            Slot(1, "<p12>A door.\n", "Locked.\n"), Slot(2, "Untranslated"), Slot(3, ""), Slot(4),
+            Slot(5, "Japanese"), Slot(6, "Past the end")
+        ];
+        List<TextSlot> pal = [
+            Slot(8, "¿Una puerta?\r\n"), Slot(8, "<c1> "), Slot(8, "Sobra"), Slot(8, "Sobra"),
+            Slot(8, "ドア")
+        ];
+        var merge = TextTables.Merge(us, pal);
+        check(merge.Slots.Count == us.Count &&
+                  merge.Slots.Zip(us).All(p => p.First.Effects.SequenceEqual(p.Second.Effects)),
+              "Merging keeps the US slot count, order and effects");
+        check(merge.Slots[0].Lines.SequenceEqual(["<p12>\u00CEUna puerta?\n"]),
+              "Translated lines take the US position tag and line ending");
+        check(merge.Slots[1] == us[1] && merge.Slots[3] == us[3] && merge.Slots[4] == us[4] &&
+                  merge.Slots[5] == us[5],
+              "Slots without Spanish text keep the US text");
+        check(merge.Translated == 2 && merge.Untranslated == 3,
+              "Merging counts translated and untranslated slots");
+        var letters = TextTables.Merge([Slot(0, "x")], [Slot(0, "áéíóúüñÁÉÍÓÚÜÑ¿¡ºª°à×○□△")])
+                          .Slots[0]
+                          .Lines[0];
+        check(
+            letters ==
+                "\u00C0\u00C1\u00C2\u00C3\u00C4\u00C5\u00C6\u00C7\u00C8\u00C9\u00CA\u00CB\u00CC\u00CD\u00CE\u00CF" +
+                    "\u00D0\u00D1\u00D3\u00D4\u0081\u007E\u0081\u009B\u0081\u00A0\u0081\u00A2",
+            "Accented letters use the font's free C0-D4 bytes and buttons their Shift-JIS pairs");
+        check(Rejects(() => TextTables.Merge([Slot(0, "x")], [Slot(0, "œ")]), "U+0153"),
+              "Characters without a glyph are reported");
+        check(Rejects(() => TextTables.Merge([Slot(0, "x")], [new(["\u00C3"], Effects(0))])),
+              "Invalid UTF-8 is rejected");
+    }
+
+    static byte[] SyntheticFont() {
+        var font = new byte[900 * 100];
+        for (int cell = 0; cell < 900; cell++)
+            for (int y = 5; y <= 16; y++)
+                for (int x = 3; x < 11; x++)
+                    font[cell * 100 + y * 5 + x / 4] |=
+                        (byte)((cell * 7 + x * 3 + y * 5 + x * y / 4) % 4 << (6 - x % 4 * 2));
+        return font;
+    }
+    static string Sha(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+
+    // Item text is stored inverted, in fixed fields: names, then descriptions.
+    static byte[] ItemFile(int size, params(int At, string Text)[] fields) {
+        var data = Enumerable.Repeat((byte)0, size).ToArray();
+        foreach (var (at, text) in fields)
+            Inverted(Encoding.UTF8.GetBytes(text)).CopyTo(data, at);
+        return data;
+    }
+    static byte[] Inverted(byte[] text) => text.Select(value => (byte)~value).ToArray();
+    static string Field(byte[] data, int at) =>
+        Encoding.Latin1.GetString(Inverted(data.Skip(at).TakeWhile(value => value != 0).ToArray()));
+
+    static void Items(Action<bool, string> check) {
+        // Two items: a 12-byte header, names at 12 and 76, descriptions at 140 and 236.
+        byte[] us =
+            ItemFile(332, (12, "GREEN HERB"), (76, "KNIFE"), (140, "Heals a bit."), (236, "Cuts.")),
+               pal = ItemFile(332, (12, "HIERBA VERDE"), (76, "KNIFE"),
+                              (140, "Te curar\u00E1\nun poco."), (236, "Corta."));
+        us[0] = 0xFD;
+        pal[0] = 0xFC;
+        var merge = ItemTexts.Merge(us, pal);
+        check(Field(merge.Data, 12) == "HIERBA VERDE" &&
+                  Field(merge.Data, 140) == "Te curar\u00C0\nun poco." &&
+                  Field(merge.Data, 236) == "Corta.",
+              "item names and descriptions take the PAL text in the US font's letters");
+        check(merge.Data.Length == us.Length && merge.Data[0] == 0xFD &&
+                  merge.Data[140 + "Te curar\u00C0\nun poco.".Length] == 0,
+              "item data outside the text stays as on the US disc");
+        check(Field(merge.Data, 76) == "KNIFE" && merge is { Translated : 3, Untranslated : 1 },
+              "items that the PAL disc keeps in English count as untranslated");
+        merge = ItemTexts.Merge(us, ItemFile(332, (76, "CUCHILLO")));
+        check(Field(merge.Data, 12) == "GREEN HERB" && Field(merge.Data, 76) == "CUCHILLO" &&
+                  merge is { Translated : 1, Untranslated : 3 },
+              "items missing from the PAL disc keep the US text");
+        merge = ItemTexts.Merge(ItemFile(332, (12, "KEY")),
+                                ItemFile(332, (12, "LLAVE"), (76, "SOBRA")));
+        check(merge.Data[76] == 0 && merge is { Translated : 1, Untranslated : 0 },
+              "empty US items stay empty");
+
+        // Special items use 256-byte records: the name at 4 and the description at 46.
+        merge = ItemTexts.Merge(
+            ItemFile(ItemTexts.SpecialSize, (260, "Cap"), (302, "A cap.")),
+            ItemFile(ItemTexts.SpecialSize, (260, "Gorra"),
+                     (302, "Est\u00E1 en muy buen estado, \naunque\nno huele a rosas.")));
+        check(Field(merge.Data, 260) == "Gorra" &&
+                  Field(merge.Data, 302) ==
+                      "Est\u00C0 en muy buen estado, aunque\nno huele a rosas.",
+              "words that the PAL disc leaves on a line of their own rejoin the line before");
+        merge = ItemTexts.Merge(
+            ItemFile(ItemTexts.SpecialSize, (302, "Tea.")),
+            ItemFile(ItemTexts.SpecialSize,
+                     (302, "con el t\u00E9 para devolver la juventud \na la piel.")));
+        check(Field(merge.Data, 302) == "con el t\u00C1 para devolver la juventud\na la piel.",
+              "lines that would become too wide stay apart");
+        merge =
+            ItemTexts.Merge(us, ItemFile(332, (140, "Una compilaci\u00F3n de informes.\n" +
+                                                        "Habla de esas malditas sanguijuelas.")));
+        check(Field(merge.Data, 140) ==
+                  "Una compilaci\u00C3n de informes. Habla\nde esas malditas sanguijuelas.",
+              "descriptions wider than the inventory box are wrapped again");
+        merge =
+            ItemTexts.Merge(us, ItemFile(332, (140, "Dos l\u00EDneas que ya ocupan casi todo\n" +
+                                                        "el cuadro del inventario, sin espacio.")));
+        check(Field(merge.Data, 140) == "Dos l\u00C2neas que ya ocupan casi todo\n" +
+                                            "el cuadro del inventario, sin espacio.",
+              "descriptions that would need another line keep their own");
+
+        check(Rejects(() => ItemTexts.Merge(us, us[..^ 1]), "item") &&
+                  Rejects(() => ItemTexts.Merge(new byte[100], new byte[100]), "item"),
+              "item files with another layout are rejected");
+    }
+
+    static byte[] Momo(params byte[][] members) {
+        static int Align(int value) => (value + 63) / 64 * 64;
+        int at = Align(8 + 8 * members.Length);
+        var data = new byte[at + members.Sum(member => Align(member.Length))];
+        data.AsSpan(at).Fill(0xFF);
+        Encoding.ASCII.GetBytes("MOMO").CopyTo(data, 0);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), members.Length);
+        for (int i = 0; i < members.Length; i++) {
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8 + 8 * i), at);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(12 + 8 * i), members[i].Length);
+            members[i].CopyTo(data, at);
+            at += Align(members[i].Length);
+        }
+        return data;
+    }
+
+    static void ItemPackages(Action<bool, string> check) {
+        byte[] us = ItemFile(168, (8, "KEY"), (72, "A key.")),
+               pal = ItemFile(168, (8, "LLAVE"), (72, "Una llave.")), other = [1, 2, 3];
+        check(ItemTexts.Source("r001.afs/itmsg001e.dat") is { File : "r001.afs/p_s001_s.dat" } &&
+                  ItemTexts.Source("r006.afs/pit_s006.dat")
+                  is { File : "r006.afs/pit_s006_spa.dat" } &&
+                  ItemTexts.Source("r001.afs/r001u.bin") == null &&
+                  ItemTexts.Source("r001.afs/itmsg002e.dat") == null,
+              "item files are paired with their PAL package");
+        var loose = ItemTexts.Merge("r001.afs/itmsg001e.dat", us, Momo(pal, other), []);
+        check(Field(loose.Data, 8) == "LLAVE" && loose is { Translated : 2, Untranslated : 0 },
+              "loose US item files take their text from a PAL package");
+        byte[] package = Momo(us, other, other, other, us);
+        var packed = ItemTexts.Merge("romdata_usa.afs/pit_comn.dat", package,
+                                     Momo(pal, [9, 9, 9], other, other, pal), []);
+        check(packed.Data.SequenceEqual(Momo(loose.Data, other, other, other, loose.Data)),
+              "packaged item text changes in place and the other members stay");
+        check(packed is { Translated : 2, Untranslated : 0 },
+              "copies of the same item text are counted once");
+        check(ItemTexts.Merge("r021.afs/pit_s021.dat", Momo([], other), Momo([], other), [])
+              is { Translated : 0, Untranslated : 0 },
+              "packages without items are left alone");
+        check(ItemTexts.Merge("r006.afs/pit_s006.dat", Momo(us), null, [])
+              is { Translated : 0, Untranslated : 2 },
+              "items stay in English when the PAL package is missing");
+        check(Rejects(() => ItemTexts.Merge("r006.afs/pit_s006.dat", other, Momo(pal), []), "item"),
+              "damaged item packages are rejected");
+    }
+
+    // The first text of a document is its title and the others are its pages.
+    static byte[] DocumentFile(params(ushort Kind, string[] Texts)[] documents) {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(documents.Length);
+        foreach (var (kind, texts) in documents) {
+            byte[][] raw = texts.Select(text => Inverted(Encoding.UTF8.GetBytes(text))).ToArray();
+            int at = (int)stream.Length + 8 + 4 * raw.Length, size = raw.Sum(text => text.Length);
+            writer.Write(at + (size + 3) / 4 * 4);
+            writer.Write((ushort)(raw.Length - 1));
+            writer.Write(kind);
+            foreach (byte[] text in raw) {
+                writer.Write(at);
+                at += text.Length;
+            }
+            foreach (byte[] text in raw)
+                writer.Write(text);
+            writer.Write(new byte[(4 - size % 4) % 4]);
+        }
+        writer.Write(0xFFFFFFFF);
+        writer.Write(new byte[(16 - stream.Length % 16) % 16]);
+        return stream.ToArray();
+    }
+    static string[] Texts(byte[] data,
+                          int document) => DocumentTexts.Read(data)[document].Texts.ToArray();
+
+    static void Documents(Action<bool, string> check) {
+        // One document of kind 3, "Hi" with the page "Go\n", laid out by hand.
+        byte[] single = [
+            1,  0, 0, 0, 28,   0,    0,    0,    1,    0, 3, 0, 20,   0,    0,    0,
+            22, 0, 0, 0, 0xB7, 0x96, 0xB8, 0x90, 0xF5, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF
+        ];
+        check(DocumentTexts.Read(single).Single() is { Kind : 3, Texts : ["Hi", "Go\n"] } &&
+                  DocumentTexts.Write(DocumentTexts.Read(single)).SequenceEqual(single),
+              "documents expose their title and pages and are written back byte for byte");
+
+        byte[] us = DocumentFile((4, ["NEWS", "One.\n", "Two.\n"]), (0, ["Memo", "Page.\n"]),
+                                 (1, ["CODES", "123\n"])),
+               pal = DocumentFile(
+                   (4, ["PERI\u00D3DICO", "Uno, m\u00E1s largo.\n", "Dos.\n", "Tres.\n"]),
+                   (0, ["Memo", "P\u00E1gina.\n"]), (1, ["CODES", "123\n"]));
+        var merge = DocumentTexts.Merge(us, pal);
+        check(Texts(merge.Data, 0).SequenceEqual([
+            "PERI\u00CADICO", "Uno, m\u00C0s largo.\n", "Dos.\n", "Tres.\n"
+        ]) && Texts(merge.Data, 1).SequenceEqual(["Memo", "P\u00C0gina.\n"]),
+              "documents take the PAL title and pages, even when there are more pages");
+        check(DocumentTexts.Read(merge.Data).Select(document => (int)document.Kind).SequenceEqual([
+            4, 0, 1
+        ]) && merge is { Translated : 2, Untranslated : 1 },
+              "documents that are the same on both discs count as untranslated");
+
+        byte[] japanese = DocumentFile((0, ["\u30C0\u30DF\u30FC", "\u30C0\u30DF\u30FC"]),
+                                       (0, ["Memo", "Page.\n"]), (2, ["Extra", "More.\n"]),
+                                       (2, ["\u30DE\u30CB\u30E5", "A"]));
+        merge = DocumentTexts.Merge(
+            japanese, DocumentFile((0, ["damey", "damey"]), (0, ["Nota", "P\u00E1gina.\n"])));
+        check(DocumentTexts.Read(merge.Data).Count == 4 &&
+                  Texts(merge.Data, 0).SequenceEqual(Texts(japanese, 0)) &&
+                  Texts(merge.Data, 1)[0] == "Nota" &&
+                  Texts(merge.Data, 2).SequenceEqual(["Extra", "More.\n"]) &&
+                  Texts(merge.Data, 3).SequenceEqual(Texts(japanese, 3)),
+              "documents that only the US disc has stay, and so do its Japanese leftovers");
+        check(merge is { Translated : 1, Untranslated : 1 },
+              "leftover Japanese documents are not counted");
+
+        string longest = new('x', 255);
+        check(Texts(DocumentTexts.Merge(us, DocumentFile((4, ["A", longest]))).Data, 0)[1] ==
+                      longest &&
+                  Rejects(() => DocumentTexts.Merge(us, DocumentFile((4, ["A", longest + "x"]))),
+                          "256"),
+              "pages that do not fit in the game's buffer are rejected");
+        byte[] damaged = single.ToArray();
+        damaged[12] = 24;
+        check(Rejects(() => DocumentTexts.Read(damaged), "document") &&
+                  Rejects(() => DocumentTexts.Read(single[..20]), "document") &&
+                  Rejects(() => DocumentTexts.Read([1]), "document"),
+              "damaged documents are rejected");
+    }
+
+    static void DocumentPackages(Action<bool, string> check) {
+        byte[] us = DocumentFile((0, ["Memo", "Page.\n"])),
+               pal = DocumentFile((0, ["Nota", new string('a', 120) + "\n"])), other = [1, 2, 3];
+        check(DocumentTexts.Source("r001.afs/file001e.dat") is { File : "r001.afs/p_s001_s.dat" } &&
+                  DocumentTexts.Source("r006.afs/pit_s006.dat")
+                  is { File : "r006.afs/pit_s006_spa.dat" } &&
+                  DocumentTexts.Source("r001.afs/file002e.dat") == null &&
+                  DocumentTexts.Source("r001.afs/itmsg001e.dat") == null,
+              "document files are paired with their PAL package");
+        byte[] spanish = DocumentTexts.Merge(us, pal).Data;
+        var loose = DocumentTexts.Merge("r001.afs/file001e.dat", us, Momo(other, pal));
+        check(loose.Data.SequenceEqual(spanish) && loose is { Translated : 1, Untranslated : 0 },
+              "loose US document files take their text from a PAL package");
+        var packed = DocumentTexts.Merge("r006.afs/pit_s006.dat", Momo(other, us, other, [], other),
+                                         Momo([9], pal, [9], [], [9]));
+        check(spanish.Length > 64 + us.Length &&
+                  packed.Data.SequenceEqual(Momo(other, spanish, other, [], other)),
+              "packages grow with their documents and the other members move unchanged");
+        byte[] empty = Momo(other, [], other);
+        check(DocumentTexts.Merge("r021.afs/pit_s021.dat", empty, empty).Data.SequenceEqual(empty),
+              "packages without documents are left alone");
+        check(DocumentTexts.Merge("r001.afs/file001e.dat", us, null)
+              is { Translated : 0, Untranslated : 1 },
+              "documents stay in English when the PAL package is missing");
+        check(Rejects(() => DocumentTexts.Merge("r006.afs/pit_s006.dat", other, Momo(other, pal)),
+                      "package"),
+              "damaged document packages are rejected");
+    }
+
+    // One map with its room names and its views, each with a title and a subtitle.
+    static byte[] MapFile(string[] rooms, params string[] views) {
+        const int room = 0x58, view = 0x5C, header = 32;
+        int viewTable = header + room * rooms.Length;
+        var data = Enumerable.Repeat((byte)0x5A, viewTable + view * (views.Length / 2) + 40)
+                       .ToArray();
+        int[] fields = [data.Length, rooms.Length, header, views.Length / 2, viewTable];
+        for (int i = 0; i < fields.Length; i++)
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4 * i), fields[i]);
+        void Put(int at, int size, string text) {
+            data.AsSpan(at, size).Clear();
+            Inverted(Encoding.UTF8.GetBytes(text)).CopyTo(data, at);
+        }
+        for (int i = 0; i < rooms.Length; i++)
+            Put(header + room * i + 40, 48, rooms[i]);
+        for (int i = 0; i < views.Length; i++)
+            Put(viewTable + view * (i / 2) + 32 * (i % 2), 32, views[i]);
+        return data;
+    }
+    // Two bytes of keys per message, the messages and a table that stays as it is.
+    static byte[] LoadFile(params string[] messages) {
+        int texts = 8 + 2 * messages.Length;
+        var data = Enumerable.Repeat((byte)0x5A, texts + (64 + 128) * messages.Length).ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(data, data.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), messages.Length);
+        for (int i = 0; i < messages.Length; i++) {
+            data.AsSpan(texts + 64 * i, 64).Clear();
+            Inverted(Encoding.UTF8.GetBytes(messages[i])).CopyTo(data, texts + 64 * i);
+        }
+        return data;
+    }
+
+    static void Places(Action<bool, string> check) {
+        byte[] us = MapFile(["Tunnel", "", "J's BAR"], "Town", "Map", "", "1F"),
+               pal = MapFile(["T\u00FAnel", "", "J's BAR"], "Ciudad", "Mapa", "", "1\u00BA");
+        var merge = PlaceTexts.Merge("r001.afs/map001e.dat", us, Momo([], [], [], pal));
+        check(Field(merge.Data, 32 + 40) == "T\u00C4nel" &&
+                  Field(merge.Data, 32 + 3 * 0x58) == "Ciudad" &&
+                  Field(merge.Data, 32 + 3 * 0x58 + 0x5C + 32) == "1\u00D0",
+              "maps show their rooms and views in Spanish");
+        check(merge is { Translated : 4, Untranslated : 1 },
+              "map names that are the same on both discs count as untranslated");
+        check(merge.Data.Where((value, at) => us[at] == 0x5A).All(value => value == 0x5A) &&
+                  merge.Data.AsSpan(0, 32).SequenceEqual(us.AsSpan(0, 32)),
+              "the rest of a map keeps the US bytes");
+
+        us = LoadFile("Meanwhile...\nRooftop", "5 minutes later...\nHall", "Canal");
+        pal = LoadFile("@Mientras tanto...\nAzotea", "5 minutos despu\u00E9s...\nSal\u00F3n",
+                       "\nCanal sur");
+        merge = PlaceTexts.Merge("r001.afs/dlmsg001.dat", us, Momo([], [], [], [], pal));
+        check(Field(merge.Data, 14) == "@Mientras tanto...\nAzotea" &&
+                  Field(merge.Data, 14 + 64) == "5 minutos despu\u00C1s...\nSal\u00C3n",
+              "loading messages keep the mark of the line that the game can leave out");
+        check(Field(merge.Data, 14 + 128) == "Canal sur",
+              "loading messages with one line start where the US ones do");
+        check(merge is { Translated : 3, Untranslated : 0 } &&
+                  merge.Data.Where((value, at) => us[at] == 0x5A).All(value => value == 0x5A),
+              "the rest of a loading message file keeps the US bytes");
+
+        check(Rejects(() => PlaceTexts.Merge("r001.afs/dlmsg001.dat", us,
+                                             Momo([], [], [], [], LoadFile("Uno"))),
+                      "map"),
+              "place files with another layout are rejected");
+        foreach (string file in new[] { "r001.afs/map001e.dat", "r001.afs/dlmsg001.dat" }) {
+            byte[] damaged = file.Contains("map") ? MapFile(["A"], "B", "C") : LoadFile("A");
+            damaged[5] = 0x7F;
+            check(Rejects(() => PlaceTexts.Merge(file, damaged, null), "map") &&
+                      Rejects(() => PlaceTexts.Merge(file, [1], null), "map"),
+                  "damaged place files are rejected");
+        }
+    }
+
+    static void PlacePackages(Action<bool, string> check) {
+        check(PlaceTexts.Source("r001.afs/map001e.dat") == "r001.afs/p_s001_s.dat" &&
+                  PlaceTexts.Source("r001.afs/dlmsg001.dat") == "r001.afs/p_s001_s.dat" &&
+                  PlaceTexts.Source("r006.afs/pit_s006.dat") == "r006.afs/pit_s006_spa.dat" &&
+                  PlaceTexts.Source("r001.afs/map002e.dat") == null &&
+                  PlaceTexts.Source("r001.afs/dlmsg002.dat") == null &&
+                  PlaceTexts.Source("r001.afs/map001.dat") == null,
+              "place files are paired with their PAL package");
+        byte[] other = [1, 2, 3], map = MapFile(["Hall"], "A", "B"), load = LoadFile("Later\nHall"),
+               palMap = MapFile(["Sal\u00F3n"], "A", "B"), palLoad = LoadFile("Luego\nSal\u00F3n");
+        byte[] us = Momo(other, other, other, map, load);
+        var merge = PlaceTexts.Merge("r006.afs/pit_s006.dat", us,
+                                     Momo([9], [9], [9], palMap, palLoad));
+        check(merge.Data.SequenceEqual(
+                  Momo(other, other, other,
+                       PlaceTexts.Merge("r006.afs/map006e.dat", map, Momo([], [], [], palMap)).Data,
+                       PlaceTexts.Merge("r006.afs/dlmsg006.dat", load,
+                                        Momo([], [], [], [], palLoad)).Data)) &&
+                  merge is { Translated : 2, Untranslated : 2 },
+              "packages take their map and loading messages and keep the other members");
+        byte[] empty = Momo(other, other, other, map, []);
+        check(PlaceTexts.Merge("r010.afs/pit_s010.dat", empty, empty).Data.SequenceEqual(empty),
+              "packages without loading messages are accepted");
+        check(PlaceTexts.Merge("r006.afs/pit_s006.dat", us, null)
+                      is { Translated : 0, Untranslated : 4 } untouched &&
+                  untouched.Data.SequenceEqual(us),
+              "places stay in English when the PAL package is missing");
+
+        PreparedAsset Asset(string file) => new("", file, 0, "", "", "language-es");
+        var language = new ImportedLanguage("", 0, 0, 0, false,
+                                            [Asset("/es/r001.afs/map001e.dat"),
+                                             Asset("/es/r001.afs/dlmsg001.dat"),
+                                             Asset("/es/r006.afs/pit_s006.dat")],
+                                            [], []);
+        check(language.WithoutLoadMessages().Files.SequenceEqual(
+                  [language.Files[0], language.Files[2]]),
+              "builds that cannot leave out a line keep the US loading messages");
+    }
+
+    static byte[] RowFile(int size, params string[] texts) =>
+        ItemFile(size * texts.Length, [..texts.Select((text, i) => (i * size, text))]);
+    // One record per section. The bytes outside the text fields are 5A.
+    static byte[] CollectionFile(string costume, string details, string picture, string subject,
+                                 string movie, string scene, string sound, string extra) {
+        (int Size, (int At, int Size, string Text)[] Fields)[] records = [
+            (352, [(32, 64, costume), (96, 256, details)]),
+            (152, [(24, 64, picture), (88, 64, subject)]), (136, [(8, 64, movie), (72, 64, scene)]),
+            (136, [(8, 128, sound)]), (136, [(8, 128, extra)])
+        ];
+        var data = Enumerable.Repeat((byte)0x5A, 40 + records.Sum(record => record.Size)).ToArray();
+        int start = 40;
+        for (int i = 0; i < records.Length; i++) {
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8 * i), start);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8 * i + 4), 1);
+            foreach (var (at, size, text) in records[i].Fields) {
+                data.AsSpan(start + at, size).Clear();
+                Inverted(Encoding.UTF8.GetBytes(text)).CopyTo(data, start + at);
+            }
+            start += records[i].Size;
+        }
+        return data;
+    }
+    static readonly byte[] UsCollection =
+                               CollectionFile("New costume", "Kevin:B\nSIX SHOOTER", "Picture",
+                                              "Hunter", "wild things", "Gate", "Theme", "HARD"),
+                           PalCollection = CollectionFile(
+                               "Nuevo uniforme", "Kevin: B\nPISTOLERO", "Imagen", "Cazador",
+                               "wild things", "Verja", "M\u00FAsica", "DIF\u00CDCIL");
+
+    static void Records(Action<bool, string> check) {
+        const string events = "romdata_usa.afs/evelist.dat", notices = "romdata_usa.afs/newfact.dat",
+                     collection = "rfff.afs/gallery.dat";
+        check(RecordTexts.Source("file1", events) == "romdata_eur.afs/evlist_s.dat" &&
+                  RecordTexts.Source("file2", events) == "romdata_pal.afs/evelist_spa.dat" &&
+                  RecordTexts.Source("file1", notices) == "romdata_eur.afs/nwfact_s.dat" &&
+                  RecordTexts.Source("file2", notices) == "romdata_pal.afs/newfact_spa.dat" &&
+                  RecordTexts.Source("file2", collection) == "rfff.afs/gallery_spa.dat" &&
+                  RecordTexts.Source("file1", collection) == null &&
+                  RecordTexts.Source("file1", "romdata_usa.afs/spitem.dat") == null,
+              "record files are paired with the PAL file of their game");
+
+        byte[] us = RowFile(64, "Used key.", "", "Bob"),
+               pal = RowFile(64, "Us\u00F3 llave.", "", "Bob");
+        var merge = RecordTexts.Merge(events, us, pal);
+        check(merge is { Translated : 1, Untranslated : 1 } && merge.Data.Length == us.Length &&
+                  Field(merge.Data, 0) == "Us\u00C3 llave." && Field(merge.Data, 128) == "Bob",
+              "events are shown in Spanish and keep their rows");
+        merge = RecordTexts.Merge(notices, RowFile(256, "New!\n\nAdded.\n"),
+                                  RowFile(256, "\u00A1Nuevo!\n\nA\u00F1adido.\n"));
+        check(merge.Translated == 1 && Field(merge.Data, 0) == "\u00CFNuevo!\n\nA\u00C6adido.\n",
+              "notices keep their line breaks");
+
+        merge = RecordTexts.Merge(collection, UsCollection, PalCollection);
+        check(merge is { Translated : 7, Untranslated : 1 } &&
+                  Field(merge.Data, 40 + 96) == "Kevin: B\nPISTOLERO" &&
+                  Field(merge.Data, 40 + 352 + 88) == "Cazador" &&
+                  Field(merge.Data, 40 + 352 + 152 + 72) == "Verja" &&
+                  Field(merge.Data, 40 + 352 + 152 + 136 + 8) == "M\u00C4sica",
+              "every section of the collection is shown in Spanish");
+        check(merge.Data.AsSpan(0, 40).SequenceEqual(UsCollection.AsSpan(0, 40)) &&
+                  merge.Data.Where((value, at) => UsCollection[at] == 0x5A)
+                      .All(value => value == 0x5A),
+              "the rest of the collection keeps the US bytes");
+
+        check(RecordTexts.Merge(collection, UsCollection, null)
+                      is { Translated : 0, Untranslated : 8 } untouched &&
+                  untouched.Data.SequenceEqual(UsCollection),
+              "records stay in English when the PAL file is missing");
+        byte[] damaged = UsCollection.ToArray(), moved = PalCollection.ToArray();
+        damaged[7] = 0x7F;
+        moved[0]++;
+        check(Rejects(() => RecordTexts.Merge(events, us, pal[..64]), "record") &&
+                  Rejects(() => RecordTexts.Merge(events, us[..^ 1], null), "record") &&
+                  Rejects(() => RecordTexts.Merge(collection, damaged, null), "record") &&
+                  Rejects(() => RecordTexts.Merge(collection, UsCollection, moved), "record") &&
+                  Rejects(() => RecordTexts.Merge(collection, [1], null), "record"),
+              "record files that are damaged or have another layout are rejected");
+    }
+
+    static void Fonts(Action<bool, string> check) {
+        byte[] font = SyntheticFont(), original = font.ToArray();
+        // Expected values come from a separate implementation of the same drawing.
+        foreach (var (name, expected) in new[] {
+                     ("s20le04.bin",
+                      "5dd94c32af6aff30053b8d36d62a0c9134f55dd66b680fb82f96fcfcc72715bb"),
+                     ("d20le04.bin",
+                      "5827d60b93d59688cea72dd8c47cbd228d8cc09930d12c2f97e034487c93fc1c"),
+                     ("d20go04.bin",
+                      "f066426730a3718b352e96a44a137f9cb54fc8a78dec7a60b8fbd47e636d488f")
+                 }) {
+            byte[] drawn = SpanishFont.Draw(name, font);
+            check(Sha(drawn) == expected, name + " gets the expected Spanish letters");
+            check(
+                drawn.Length == font.Length &&
+                    drawn[..(877 * 100)].SequenceEqual(font[..(877 * 100)]) &&
+                    drawn[(895 * 100)..(896 * 100)].SequenceEqual(font[(895 * 100)..(896 * 100)]) &&
+                    drawn[(898 * 100)..].SequenceEqual(font[(898 * 100)..]),
+                name + " keeps every other glyph");
+        }
+        check(font.SequenceEqual(original), "Drawing leaves the US font untouched");
+        check(Rejects(() => SpanishFont.Draw("s20le04.bin", font[..(897 * 100)])) &&
+                  Rejects(() => SpanishFont.Draw("s20le04.bin", font[..^ 1])) &&
+                  Rejects(() => SpanishFont.Draw("s20le04.bin", new byte[font.Length])),
+              "Short, truncated and blank fonts are rejected");
+    }
+
+    static void Strings(Action<bool, string> check) {
+        const uint usBase = 0x250000, palBase = 0x800000;
+        byte[] us = new byte[0x100], pal = new byte[0x100];
+        var slots = new List<ElfStringReferences.Entry>();
+        // Four pointers at the start of each file, then the texts they reach.
+        void Us(int index, int at, string text, int room) {
+            BinaryPrimitives.WriteUInt32LittleEndian(us.AsSpan(4 * index), usBase + (uint)at);
+            byte[] raw = Encoding.ASCII.GetBytes(text);
+            if (slots.All(slot => slot.FileOffset != at))
+                slots.Add(new("test", at, $"0x{usBase + at:X8}", "ui-region-candidate", text, null,
+                              "cp932", raw.Length, 1, Convert.ToHexString(raw).ToLowerInvariant(),
+                              Sha(raw), 0, true, [], [], true, []) { PaddingMaxBytes = room });
+        }
+        void Pal(int index, int at, string text) {
+            BinaryPrimitives.WriteUInt32LittleEndian(pal.AsSpan(4 * index), palBase + (uint)at);
+            pal.AsSpan(at).Clear();
+            Encoding.UTF8.GetBytes(text).CopyTo(pal, at);
+        }
+        List<ExecutableStringReplacement> Match(int count) =>
+            SpanishStrings.Match(us, pal, palBase, [new(0, 0, count)], slots);
+        string Spanish(ExecutableStringReplacement value) =>
+            Encoding.Latin1.GetString(Convert.FromHexString(value.BytesHex!));
+
+        Us(0, 0x40, "Take it?", 15);
+        Us(1, 0x50, "  LOOK", 7);
+        Us(2, 0x60, "NO", 7);
+        Us(3, 0x40, "Take it?", 15);
+        Pal(0, 0x40, "\u00BFCogerlo?");
+        Pal(1, 0x60, "VER\u00AE");
+        Pal(2, 0x70, "NO");
+        Pal(3, 0x80, "\u00BFCogerlo?");
+        var strings = Match(4);
+        check(strings.Count == 2,
+              "Repeated and identical executable strings are listed once or not at all");
+        check(Spanish(strings[0]) == "\u00CECogerlo?" && strings[0].UsePadding &&
+                  strings[0].MaxBytes == 15 && strings[0].BaseSha256 == slots[0].OriginalSha256,
+              "Longer Spanish strings use the verified padding of their US slot");
+        check(Spanish(strings[1]) == " VER(R)",
+              "Centered commands are centered again within their slot");
+        ExecutableStrings.ValidateManifest(strings);
+        var built = ExecutableStrings.Build(ExecutableStrings.WithLanguage([], Language(strings)),
+                                            new(new(), slots, slots.Count));
+        check(built.Count == 2, "Spanish executable strings pass the asset pack checks");
+
+        var units = SpanishStrings.Match(us, pal, palBase, [], slots,
+                                         [new(usBase + 0x60, "km"), new(usBase + 0x90, "x")]);
+        check(units.Count == 1 && Spanish(units[0]) == "km",
+              "Units without a PAL text are added to known strings only");
+        var distance = Language(
+            [strings[0], new() { Address = $"0x{SpanishStrings.Distance:X8}", BytesHex = "6b6d" }]);
+        check(distance.WithoutKilometers().Strings.SequenceEqual([strings[0]]),
+              "Builds without the conversion keep the US distance label");
+
+        Pal(3, 0x80, "\u00BFLo coges?");
+        check(Rejects(() => Match(4), "share"), "One US string cannot get two Spanish texts");
+        Pal(0, 0x40, "\u00BFQuieres cogerlo?");
+        check(Rejects(() => Match(1), "fit"),
+              "Spanish strings longer than their slot are rejected");
+        BinaryPrimitives.WriteUInt32LittleEndian(pal, 0);
+        check(Rejects(() => Match(1), "damaged"),
+              "Spanish string pointers must stay in their file");
+
+        var pack = new AssetPakManifest {
+            Id = "test.pack", Name = "Pack",
+            Strings = [new() { Address = strings[0].Address.ToLowerInvariant(),
+                               MaxBytes = slots[0].MaxBytes, BaseSha256 = slots[0].OriginalSha256,
+                               Text = "Pack" }]
+        };
+        built = ExecutableStrings.Build(ExecutableStrings.WithLanguage([pack], Language(strings)),
+                                        new(new(), slots, slots.Count));
+        check(built.Count == 2 && built.Single(patch => patch.Pack == "test.pack")
+                                      .Replacement.SequenceEqual(Encoding.ASCII.GetBytes("Pack")),
+              "An asset pack string wins over the game language");
+        check(ExecutableStrings.WithLanguage([], null).Count == 0,
+              "English adds no executable strings");
+    }
+    // Texts that do not fit in their US slot, and messages with another number of lines.
+    static void Pointers(Action<bool, string> check) {
+        const uint usBase = 0xFFE00, palBase = 0x800000;
+        byte[] us = new byte[0x400], pal = new byte[0x200];
+        void Word(byte[] data, int at, uint value) =>
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at), value);
+        void Text(byte[] data, int at, string text) {
+            data.AsSpan(at, 32).Clear();
+            Encoding.UTF8.GetBytes(text).CopyTo(data, at);
+        }
+        // US: pointers at 0x200, a message list at 0x220, texts from 0x300.
+        Word(us, 0x200, usBase + 0x300);
+        Word(us, 0x204, usBase + 0x320);
+        Word(us, 0x208, usBase + 0x220);
+        Word(us, 0x220, usBase + 0x340);
+        Word(us, 0x224, usBase + 0x360);
+        Text(us, 0x300, "RELOAD");
+        Text(us, 0x320, "USE");
+        Text(us, 0x340, "Loading slot %s.");
+        Text(us, 0x360, "Do not remove it.");
+        // PAL: the same pointers at 0, the list at 0x20, the shared warning at 0x40.
+        Word(pal, 0, palBase + 0x80);
+        Word(pal, 4, palBase + 0xA0);
+        Word(pal, 8, palBase + 0x20);
+        Word(pal, 0x20, palBase + 0xC0);
+        Word(pal, 0x24, palBase + 0xE0);
+        Word(pal, 0x40, palBase + 0x100);
+        Word(pal, 0x44, palBase + 0x120);
+        Text(pal, 0x80, "RECARGAR");
+        Text(pal, 0xA0, "USAR");
+        Text(pal, 0xC0, "Carga autom\u00E1tica");
+        Text(pal, 0xE0, "de la ranura %s.%t");
+        Text(pal, 0x100, "No la extraigas");
+        Text(pal, 0x120, "ni el mando.");
+        List<ExecutableTextPointer> Move(int warning,
+                                         params ExecutableStringReplacement[] strings) =>
+            SpanishStrings.Move(us, usBase, pal, palBase, [new(0x200, 0, 2)], [new(0x208, 8, 1)],
+                                warning, strings);
+        string Lines(ExecutableTextPointer value) => string.Join(
+            "|",
+            value.LinesHex.Select(hex => Encoding.Latin1.GetString(Convert.FromHexString(hex))));
+
+        var pointers = Move(0x40);
+        check(pointers.Count == 3 && Lines(pointers[0]) == "RECARGAR" && !pointers[0].Message &&
+                  pointers[0].Address == "0x00100000" && pointers[0].Target == "0x00100100",
+              "Texts longer than their US slot move to a new address");
+        check(pointers[2].Message &&
+                  Lines(pointers[2]) ==
+                      "Carga autom\u00C0tica|de la ranura %s.|" + "No la extraigas|ni el mando.",
+              "Messages take every Spanish line and the warning their code stands for");
+        check(Move(0x40, new ExecutableStringReplacement { Address = "0x00100120",
+                                                           BytesHex = "55534152" })
+                      .Count == 2,
+              "Texts already replaced in place do not move");
+        var worded = SpanishStrings.Move(us, usBase, pal, palBase, [new(0x200, 0, 1, ": ")], [], 0,
+                                         [], [new(0x204, "M\u00DASICA")]);
+        check(Lines(worded[0]) == ": RECARGAR" && Lines(worded[1]) == "M\u00CBSICA",
+              "Labels that the PAL edition words differently keep their place in the US menu");
+        check(Rejects(() => Move(0), "codes"), "Messages must keep the codes the US game knows");
+        ExecutableStrings.ValidatePointers(pointers);
+        check(Rejects(() => ExecutableStrings.ValidatePointers([pointers[0], pointers[0]]),
+                      "Duplicate"),
+              "A text pointer is listed once");
+        check(Language([]) with { Pointers = pointers } is var language &&
+                  language.WithoutPointers().Pointers.Count == 0,
+              "Builds that cannot move texts get none");
+
+        string elf = Path.GetTempFileName();
+        try {
+            File.WriteAllBytes(elf, us);
+            int Kept(string address) =>
+                ExecutableStrings
+                    .Unowned(pointers,
+                             [new() { Id = "test.pack", Strings = [new() { Address = address }] }],
+                             elf)
+                    .Count;
+            check(Kept("0x00100100") == 2 && Kept("0x00100160") == 2 && Kept("0x001001F0") == 3,
+                  "An asset pack keeps its text, alone or as a line of a message");
+        } finally {
+            File.Delete(elf);
+        }
+    }
+    static ImportedLanguage
+    Language(List<ExecutableStringReplacement> strings) => new("", 0, 0, 0, true, [], strings, []);
+
+    static void Selection(Action<bool, string> check) {
+        var settings = new Settings { CoopMode = "offline" };
+        check(settings.GameLanguage("file1") == "en" && settings.GameLanguage("file2") == "en",
+              "Games play in English by default");
+        settings.SetGameLanguage("es", "file2");
+        check(settings.GameLanguage("file1") == "en" &&
+                  settings.PlayedGameLanguage("file2") == "es",
+              "Each game keeps its own language");
+        foreach (string mode in new[] { "host", "join" }) {
+            settings.CoopMode = mode;
+            check(settings.PlayedGameLanguage("file2") == "en" &&
+                      settings.GameLanguage("file2") == "es",
+                  "Co-op (" + mode + ") plays in English and keeps the choice");
+        }
+        settings = System.Text.Json.JsonSerializer.Deserialize<Settings>(
+            "{\"CoopMode\":\"offline\",\"GameLanguageFile1\":\"xx\"}")!;
+        check(settings.PlayedGameLanguage("file1") == "en",
+              "Unknown languages fall back to English");
+    }
+
+    // What a launch adds to the asset overlay plan.
+    static void Launching(Action<bool, string> check, string game, string data,
+                          ImportedLanguage language) {
+        foreach (string name in new[] { "NETBIO01.DAT", "NETBIO02.DAT" })
+            File.WriteAllBytes(Path.Combine(data, name), Afs(("other.bin", [1])));
+        var index = AssetPaks.Index(data, game);
+        var layer = AssetPaks.LanguageLayer(language, index, data, []);
+        string[] loose =
+            game == "file1" ? ["NETBIO00.DAT/1/5", "NETBIO00.DAT/1/6", "NETBIO00.DAT/1/7"] : [],
+                 collection = game == "file2" ? ["NETBIO00.DAT/3/0"] : [];
+        check(layer.Select(file => file.Path).Order().SequenceEqual([
+            "NETBIO00.DAT/1/0", "NETBIO00.DAT/1/1", "NETBIO00.DAT/1/4", ..loose,
+            "NETBIO00.DAT/2/0", "NETBIO00.DAT/2/1", "NETBIO00.DAT/2/2", "NETBIO00.DAT/2/3",
+            ..collection
+        ]) && layer.All(file => Path.IsPathFullyQualified(file.File) &&
+                                file.Size == new FileInfo(file.File).Length &&
+                                file.Sha256 == Sha(File.ReadAllBytes(file.File))),
+              game + " launches with the imported files and fonts");
+        check(AssetPaks.LanguageLayer(language, index, data, ["NETBIO00.DAT/1/0"])
+                  .All(file => file.Path != "NETBIO00.DAT/1/0"),
+              game + " lets an asset pack replace a language file");
+        check(AssetPaks.LanguageLayer(null, index, data, []).Count == 0,
+              game + " replaces nothing in English");
+        var other =
+            language with { Files = [language.Files[0] with { BaseSha256 = new('0', 64) }] };
+        check(Rejects(() => AssetPaks.LanguageLayer(other, index, data, []), "does not match"),
+              game + " refuses a language made for other game data");
+    }
+
+    static void Importing(Action<bool, string> check, string home, string game, string palName,
+                          string usName, string suffix, string textFont) {
+        byte[] usRoom = TextTables.Write([Slot(1, "A door.\n"), Slot(2, "Pending")]),
+               usScene = TextTables.Write([Slot(3, "Hello")]);
+        byte[] untouched = TextTables.Write([Slot(4, "No PAL table")]);
+        byte[] palRoom = TextTables.Write([Slot(9, "Una puerta más.\n")]),
+               palScene = TextTables.Write([Slot(9, "¡Hola!")]);
+        byte[] usItems = ItemFile(168, (8, "KEY"), (72, "A key.")),
+               palItems = ItemFile(168, (8, "LLAVE"), (72, "Una llave."));
+        byte[] usFiles = DocumentFile((0, ["Memo", "A page.\n"])),
+               palFiles = DocumentFile((0, ["Nota", "Una p\u00E1gina.\n"])),
+               usMap = MapFile(["Hall"], "1F", ""), palMap = MapFile(["Sal\u00F3n"], "1\u00BA", ""),
+               usLoad = LoadFile("Meanwhile...\nHall"),
+               palLoad = LoadFile("@Mientras tanto...\nSal\u00F3n"),
+               palPackage = Momo(palItems, palFiles, [], palMap, palLoad);
+        string itemFile = game == "file1" ? "itmsg001e.dat" : "pit_s001.dat",
+               palItemFile = game == "file1" ? "p_s001_s.dat" : "pit_s001_spa.dat";
+        if (game == "file2")
+            usItems = Momo(usItems, usFiles, [], usMap, usLoad);
+        string data = Path.Combine(home, game + "-data"),
+               storage = Path.Combine(home, game + "-home");
+        Directory.CreateDirectory(data);
+        (string, byte[])[] room = [("r001u.bin", usRoom), ("dm001.bin", usScene),
+                                   ("dm002.bin", untouched), ("r001j.bin", [2]),
+                                   (itemFile, usItems)];
+        if (game == "file1")
+            room = [..room, ("file001e.dat", usFiles), ("map001e.dat", usMap),
+                    ("dlmsg001.dat", usLoad)];
+        byte[] usEvents = RowFile(64, "Used key."), palEvents = RowFile(64, "Us\u00F3 llave."),
+               usNotices = RowFile(256, "New!\n"), palNotices = RowFile(256, "\u00A1Nuevo!\n");
+        File.WriteAllBytes(
+            Path.Combine(data, "NETBIO00.DAT"),
+            Afs(("other.bin", [1]), ("r001.afs", Afs(room)),
+                ("romdata_usa.afs",
+                 Afs((textFont, SyntheticFont()), ("d20go04.bin", SyntheticFont()),
+                     ("evelist.dat", usEvents), ("newfact.dat", usNotices))),
+                ("rfff.afs",
+                 Afs((game == "file2" ? "gallery.dat" : "other.dat", UsCollection)))));
+        (string, byte[])[] palRecords =
+            game == "file1" ? [("evlist_s.dat", palEvents), ("nwfact_s.dat", palNotices)]
+                            : [("evelist_spa.dat", palEvents), ("newfact_spa.dat", palNotices)];
+        byte[] palArchive =
+            Afs(("r001.afs", Afs(($"r001{suffix}.bin", palRoom), ("r001e.bin", [3]),
+                                 ($"dm001{suffix}.bin", palScene), (palItemFile, palPackage))),
+                (game == "file1" ? "romdata_eur.afs" : "romdata_pal.afs", Afs(palRecords)),
+                ("rfff.afs", Afs(("gallery_spa.dat", PalCollection))));
+        string iso = Path.Combine(home, game + "-pal.iso"),
+               hash = Convert.ToHexString(SHA256.HashData(PalElf)).ToLowerInvariant();
+        File.WriteAllBytes(iso, Iso(palName, PalElf, palArchive));
+        ImportedLanguage Ensure(string? source, string? expected = null, string? folder = null) =>
+            GameLanguages.Ensure(data, game, source, folder ?? storage, expected ?? hash,
+                                 _ => new([new() { Address = "0x00250F30", MaxBytes = 8,
+                                                   BaseSha256 = hash, BytesHex = "ce4c6f3f" }],
+                                          [new() { Address = "0x002354F0", Target = "0x002506A0",
+                                                   LinesHex = ["ce5665723f"] }]));
+
+        var imported = Ensure(iso);
+        check(!imported.Reused && imported.Translated == (game == "file1" ? 10 : 17) &&
+                  imported.Untranslated == (game == "file1" ? 2 : 3) &&
+                  imported.Tables == (game == "file1" ? 8 : 6),
+              game + " imports the tables the PAL disc translates");
+        byte[] Cached(string name) =>
+            File.ReadAllBytes(Path.Combine(imported.Root, "r001.afs", name));
+        check(Cached("r001u.bin")
+                      .SequenceEqual(TextTables.Write(
+                          [new(["Una puerta m\u00C0s.\n"], Effects(1)), Slot(2, "Pending")])) &&
+                  Cached("dm001.bin")
+                      .SequenceEqual(TextTables.Write([new(["\u00CFHola!"], Effects(3))])),
+              game + " caches tables with the US layout and Spanish text");
+        byte[] items =
+            ItemTexts
+                .Merge(game == "file1" ? usItems : ItemFile(168, (8, "KEY"), (72, "A key.")),
+                       palItems)
+                .Data,
+               files = DocumentTexts.Merge(usFiles, palFiles).Data,
+               map = PlaceTexts.Merge("r001.afs/map001e.dat", usMap, palPackage).Data,
+               load = PlaceTexts.Merge("r001.afs/dlmsg001.dat", usLoad, palPackage).Data;
+        check(game == "file1"
+                  ? Cached(itemFile).SequenceEqual(items) &&
+                        Cached("file001e.dat").SequenceEqual(files) &&
+                        Cached("map001e.dat").SequenceEqual(map) &&
+                        Cached("dlmsg001.dat").SequenceEqual(load)
+                  : Cached(itemFile).SequenceEqual(Momo(items, files, [], map, load)),
+              game + " caches the scenario's items, documents and places in Spanish");
+        bool Record(string folder, string name, byte[] us, byte[] pal) =>
+            File.ReadAllBytes(Path.Combine(imported.Root, folder, name))
+                .SequenceEqual(RecordTexts.Merge(folder + "/" + name, us, pal).Data);
+        check(Record("romdata_usa.afs", "evelist.dat", usEvents, palEvents) &&
+                  Record("romdata_usa.afs", "newfact.dat", usNotices, palNotices) &&
+                  (game == "file1" ? !Directory.Exists(Path.Combine(imported.Root, "rfff.afs"))
+                                   : Record("rfff.afs", "gallery.dat", UsCollection,
+                                            PalCollection)),
+              game + " caches the events, notices and collection in Spanish");
+        check(!File.Exists(Path.Combine(imported.Root, "r001.afs", "dm002.bin")),
+              game + " leaves untranslated tables to the US disc");
+        check(new[] { textFont, "d20go04.bin" }.All(
+                  name => File.ReadAllBytes(Path.Combine(imported.Root, "romdata_usa.afs", name))
+                              .SequenceEqual(SpanishFont.Draw(name, SyntheticFont()))),
+              game + " caches both text fonts with Spanish letters");
+        string receipt = File.ReadAllText(Path.Combine(imported.Root, "language.json"));
+        check(receipt.Contains("\"NETBIO00.DAT/1/0\"") &&
+                  receipt.Contains(Convert.ToHexString(SHA256.HashData(usRoom)).ToLowerInvariant()),
+              game + " records each table's archive index and the US table it replaces");
+
+        check(imported.Strings.Single().BytesHex == "ce4c6f3f" &&
+                  Ensure(null).Strings.Single().BytesHex == "ce4c6f3f",
+              game + " keeps the executable strings with the cache");
+        check(Ensure(null).Pointers.Single() is { Message : false, LinesHex : ["ce5665723f"] },
+              game + " keeps the texts that do not fit with the cache");
+
+        File.Delete(iso);
+        check(Ensure(iso).Reused && Ensure(null).Reused,
+              game + " reuses the cache without the PAL disc");
+        Launching(check, game, data, Ensure(null));
+        File.WriteAllBytes(Path.Combine(imported.Root, "r001.afs", "r001u.bin"), usRoom);
+        check(Rejects(() => Ensure(null), "PAL"),
+              game + " asks for the PAL disc when the cache is damaged");
+        File.WriteAllBytes(iso, Iso(palName, PalElf, palArchive));
+        check(!Ensure(iso).Reused && Ensure(iso).Reused,
+              game + " repairs a damaged cache from the disc");
+        check(Directory.GetDirectories(Path.GetDirectoryName(imported.Root)!).Length == 1,
+              game + " leaves no staging folder behind");
+
+        string empty = Path.Combine(home, game + "-rejected"),
+               serial = palName.Replace('_', '-').Replace(".", "");
+        check(Rejects(() => Ensure(iso, new string('0', 64), empty), "SHA-256", "PAL", serial),
+              game + " rejects a modified PAL executable");
+        File.WriteAllBytes(iso, Iso(usName, PalElf, palArchive));
+        check(Rejects(() => Ensure(iso, null, empty), "NTSC-U", "Required", serial),
+              game + " rejects the US disc and names the PAL one");
+        File.WriteAllBytes(
+            iso, Iso(game == "file1" ? "SLES_533.19" : "SLES_515.89", PalElf, palArchive));
+        check(Rejects(() => Ensure(iso, null, empty), "Wrong game", serial),
+              game + " rejects the other game's PAL disc");
+        File.WriteAllBytes(iso, new byte[4096]);
+        check(Rejects(() => Ensure(iso, null, empty)),
+              game + " rejects a file that is not a disc image");
+        File.WriteAllBytes(iso, Iso(palName, PalElf, Afs(("r001.afs", Afs(("r001e.bin", [3]))))));
+        check(Rejects(() => Ensure(iso, null, empty), "Spanish"),
+              game + " rejects a disc without Spanish tables");
+        check(!Directory.Exists(Path.Combine(empty, "game-languages", game, "es")),
+              game + " keeps nothing from a rejected disc");
+        var targets = GameRemoval.Targets(home, new Settings(), game, false, false, storage);
+        check(targets.Any(target => imported.Root.StartsWith(
+                              target.Path + Path.DirectorySeparatorChar, StringComparison.Ordinal)),
+              game + " removal includes the imported language");
+    }
+
+    static byte[] Afs(params(string Name, byte[] Data)[] files) {
+        static int Align(int value) => (value + 2047) / 2048 * 2048;
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(0x00534641);
+        writer.Write(files.Length);
+        int at = 2048;
+        foreach (var file in files) {
+            writer.Write(at);
+            writer.Write(file.Data.Length);
+            at = Align(at + file.Data.Length);
+        }
+        writer.Write(at);
+        writer.Write(files.Length * 48);
+        int names = at;
+        at = 2048;
+        foreach (var file in files) {
+            stream.Position = at;
+            writer.Write(file.Data);
+            at = Align(at + file.Data.Length);
+        }
+        for (int i = 0; i < files.Length; i++) {
+            stream.Position = names + i * 48;
+            writer.Write(Encoding.ASCII.GetBytes(files[i].Name));
+        }
+        stream.SetLength(Align(names + files.Length * 48));
+        return stream.ToArray();
+    }
+
+    static byte[] Iso(string elfName, byte[] elf, byte[] archive) {
+        const int sector = 2048;
+        byte[] config = Encoding.ASCII.GetBytes(
+            $"BOOT2 = cdrom0:\\{elfName};1\r\nVER = 1.00\r\nVMODE = PAL\r\n");
+        int sectors = 23 + (archive.Length + sector - 1) / sector;
+        var image = new byte[sectors * sector];
+        void Dual(int at, int value) {
+            BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(at), value);
+            BinaryPrimitives.WriteInt32BigEndian(image.AsSpan(at + 4), value);
+        }
+        int Record(int at, string name, int lba, int size, bool directory = false) {
+            int length = (33 + name.Length + 1) & ~1;
+            image[at] = (byte)length;
+            Dual(at + 2, lba);
+            Dual(at + 10, size);
+            image[at + 25] = directory ? (byte)2 : (byte)0;
+            image[at + 32] = (byte)name.Length;
+            Encoding.ASCII.GetBytes(name).CopyTo(image, at + 33);
+            return at + length;
+        }
+        int volume = 16 * sector;
+        image[volume] = image[volume + 6] = 1;
+        Encoding.ASCII.GetBytes("CD001").CopyTo(image, volume + 1);
+        Dual(volume + 80, sectors);
+        BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(volume + 128), sector);
+        BinaryPrimitives.WriteUInt16BigEndian(image.AsSpan(volume + 130), sector);
+        Record(volume + 156, "\0", 20, sector, true);
+        int row = Record(20 * sector, "\0", 20, sector, true);
+        row = Record(row, "\u0001", 20, sector, true);
+        row = Record(row, elfName + ";1", 21, elf.Length);
+        row = Record(row, "SYSTEM.CNF;1", 22, config.Length);
+        Record(row, "NETBIO00.DAT;1", 23, archive.Length);
+        elf.CopyTo(image, 21 * sector);
+        config.CopyTo(image, 22 * sector);
+        archive.CopyTo(image, 23 * sector);
+        return image;
+    }
+}

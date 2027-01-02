@@ -40,7 +40,12 @@ internal static class ElfStringReferences {
     };
     internal static Reference Read(string elf, string game, CancellationToken cancel = default) =>
         Extract(File.ReadAllBytes(elf), game, For(game), DiscImport.ExpectedElf(game), cancel);
-    internal static Reference Extract(byte[] bytes, string game, Profile profile, string expected, CancellationToken cancel = default) {
+    // Everything that can be replaced, including the File #1 prompts padded with full-width spaces. Exported
+    // references leave those out, so packages made by earlier versions still match.
+    internal static Reference ReadReplaceable(string elf, string game, CancellationToken cancel = default) =>
+        Extract(File.ReadAllBytes(elf), game, For(game), DiscImport.ExpectedElf(game), cancel, true);
+    internal static Reference Extract(byte[] bytes, string game, Profile profile, string expected, CancellationToken cancel = default,
+                                      bool fullWidthSpaces = false) {
         cancel.ThrowIfCancellationRequested();
         Require(Hash(bytes) == expected, "Executable string reference identity mismatch.");
         Require(bytes.Length >= 52 && bytes.AsSpan(0, 7).SequenceEqual(new byte[] { 0x7f, 69, 76, 70, 1, 1, 1 }) &&
@@ -69,7 +74,7 @@ internal static class ElfStringReferences {
             int stop = Array.IndexOf(bytes, (byte)0, position, end - position); if (stop < 0) break;
             var raw = bytes.AsSpan(position, stop - position).ToArray(); string text;
             try { text = Sjis.GetString(raw); } catch (DecoderFallbackException) { text = ""; }
-            if (text.Length >= 2 && text.All(Printable) && Regex.IsMatch(text, "[A-Za-z]{2}|[^\\x00-\\x7f]{2}")) {
+            if (text.Length >= 2 && text.All(c => Printable(c) || fullWidthSpaces && c == '\u3000') && Regex.IsMatch(text, "[A-Za-z]{2}|[^\\x00-\\x7f]{2}")) {
                 uint address = segment.Address + (uint)(position - segment.FileOffset);
                 entries.Add(new($"elf-{address:X8}", position, $"0x{address:X8}", position < profile.UiEnd ? "ui-region-candidate" : "other-candidate",
                     text, null, "cp932", raw.Length, 1, Convert.ToHexString(raw).ToLowerInvariant(), Hash(raw), (int)originals.Length,
