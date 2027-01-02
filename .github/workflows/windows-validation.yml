@@ -56,6 +56,10 @@ jobs:
         run: |
           c++ -std=c++17 -O2 tools/cheat_check/online_unlock_tests.cpp -o build-ninja/ci/online-unlock-check
           build-ninja/ci/online-unlock-check | tee build-ninja/ci/source-reports/online-unlocks.log
+      - name: Test character log distance units
+        run: |
+          c++ -std=c++20 -O2 tools/distance_units_check/check.cpp -o build-ninja/ci/distance-units-check
+          build-ninja/ci/distance-units-check | tee build-ninja/ci/source-reports/distance-units.log
       - name: Test mod-controlled message timing
         run: python tools/message_timing_check/run.py --compiler c++
       - name: Test real UDP impairment fixture

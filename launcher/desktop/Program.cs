@@ -16,6 +16,8 @@ internal static class Program {
             try { SlowdownTrace.Analyze(args[1]); return 0; }
             catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
         }
+        if (args.Length is 2 or 3 && args[0] == "--import-language")
+            return ImportLanguage(args[1], args.Length == 3 ? args[2] : null);
         int update = Array.IndexOf(args, "--apply-update");
         if (update >= 0) {
             if (!OperatingSystem.IsWindows()) {
@@ -48,6 +50,26 @@ internal static class Program {
             }
         }
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+    // The same import as Game files > Game language, without opening the window.
+    static int ImportLanguage(string game, string? iso) {
+        try {
+            if (game is not ("file1" or "file2"))
+                throw new ArgumentException("--import-language requires file1 or file2 and the PAL disc image.");
+            string root = PlatformPaths.FindRoot(AppContext.BaseDirectory);
+            Storage.Configure(root);
+            var settings = Settings.Load(root);
+            if (!DiscImport.Ready(settings, game))
+                throw new IOException("Import the supported US game first. " + DiscValidation.RequiredFor(game));
+            var language = GameLanguages.Ensure(Path.Combine(settings.ImportFolder(game), "data"), game, iso);
+            System.Console.WriteLine($"{(language.Reused ? "Already imported" : "Imported")}: {language.Tables} tables, " +
+                $"{language.Translated} translated and {language.Untranslated} untranslated texts, " +
+                $"{language.Strings.Count} executable strings in {language.Root}");
+            return 0;
+        } catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) {
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
     }
     public static AppBuilder BuildAvaloniaApp()=>AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace();
 }

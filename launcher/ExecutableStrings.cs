@@ -71,9 +71,15 @@ internal static class ExecutableStrings {
         }
         return result;
     }
+    // The game language is the base layer: an enabled pack that replaces the same string wins.
+    internal static List<AssetPakManifest> WithLanguage(List<AssetPakManifest> packs, ImportedLanguage? language) {
+        var owned = packs.SelectMany(p => p.Strings).Select(s => Address(s.Address)).ToHashSet();
+        var layer = (language?.Strings ?? []).Where(s => !owned.Contains(Address(s.Address))).ToList();
+        return layer.Count == 0 ? packs : [.. packs, new() { Id = "language", Name = "Game language", Strings = layer }];
+    }
     internal static void Prepare(List<AssetPakManifest> packs, string elf, string game, string session, CancellationToken cancel) {
         if (!packs.Any(p => p.Strings.Count > 0)) return;
-        var patches = Build(packs, ElfStringReferences.Read(elf, game, cancel), cancel);
+        var patches = Build(packs, ElfStringReferences.ReadReplaceable(elf, game, cancel), cancel);
         if (patches.Count == 0) return;
         Directory.CreateDirectory(session);
         bool padded = patches.Any(p => p.Capacity > p.Original.Length);
