@@ -116,7 +116,7 @@ internal static class HeadlessChecks {
         string? savedMode=window.settings.CoopMode;window.settings.SetGameLanguage("es");window.settings.CoopMode="offline";window.RefreshGameUi();
         Check(Control<Control>("PlayLanguage").IsVisible&&Control<TextBlock>("PlayLanguageSummary").Text=="Spanish","The Play page does not show the chosen game language.");
         window.settings.CoopMode="join";window.RefreshGameUi();
-        Check(Control<TextBlock>("PlayLanguageSummary").Text=="English in co-op","Co-op must say that it runs in English.");
+        Check(Control<TextBlock>("PlayLanguageSummary").Text=="Spanish","Co-op must use the chosen game language.");
         window.settings.CoopMode=savedMode;window.settings.SetGameLanguage("en");window.RefreshGameUi();
         window.settings.Save();
         Check(Settings.Load(window.root).MusicVolume==100,"Settings cannot round-trip on this OS.");

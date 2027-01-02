@@ -11,7 +11,9 @@ stored in the executable and in its code overlays. Everything else stays in Engl
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
-Co-op always runs in English, and the Play page says so when Spanish is selected.
+Co-op uses it too, and the players of a room can choose different languages. Each game shows its own
+text: the network carries numbers for messages, items and character lines, never their text. Asset
+packs stay offline. Game builds without `[GAME-LANGUAGE-1]` need an update before co-op in Spanish.
 
 The import is also available from the command line:
 

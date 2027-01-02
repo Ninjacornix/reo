@@ -105,7 +105,7 @@ inline void applyExecutableStrings(const std::filesystem::path& elfPath, uint8_t
     const char* path = std::getenv("REO_EXECUTABLE_STRINGS");
 #endif
     if (!path || !*path) return;
-    const char* host = std::getenv("REO_COOP_HOST"); require(!host || !*host, "Executable string mods require offline play");
+    requirePlanAllowed("Executable string mods require offline play");
     PlanReader reader{std::filesystem::path(path)}; char magic[8]; reader.read(magic, 8);
     const bool relocated = std::memcmp(magic, "REOSTR3\0", 8) == 0; // padded strings, then pointers to longer texts
     const bool padded = relocated || std::memcmp(magic, "REOSTR2\0", 8) == 0;

@@ -4,8 +4,7 @@ namespace Outbreak.Launcher.Desktop;
 public partial class MainWindow {
     bool refreshingGameLanguage;
     void RefreshGameLanguageUi() {
-        bool ready = DiscImport.Ready(settings), spanish = settings.GameLanguage() == "es",
-             solo = settings.PlayedGameLanguage() == settings.GameLanguage();
+        bool ready = DiscImport.Ready(settings), spanish = settings.GameLanguage() == "es";
         refreshingGameLanguage = true;
         GameLanguagePicker.SelectedValue = settings.GameLanguage();
         refreshingGameLanguage = false;
@@ -15,14 +14,12 @@ public partial class MainWindow {
             !ready ? "Set up the game first."
             : !spanish
                 ? "Spanish is read once from your own PAL disc image. The US game stays the one that runs."
-            : solo
-                ? (settings.Game.Id == "file2"
-                       ? "Room text, item descriptions, documents, maps, records, most menus and part of the character lines are"
-                       : "Room text, scene subtitles, items, documents, maps, records, most menus and part of the character lines are") +
-                      " in Spanish. Everything else stays in English."
-                : "Co-op runs in English. Spanish is used when you play alone.";
+            : (settings.Game.Id == "file2"
+                   ? "Room text, item descriptions, documents, maps, records, most menus and part of the character lines are"
+                   : "Room text, scene subtitles, items, documents, maps, records, most menus and part of the character lines are") +
+                  " in Spanish. Everything else stays in English.";
         PlayLanguage.IsVisible = spanish;
-        PlayLanguageSummary.Text = solo ? "Spanish" : "English in co-op";
+        PlayLanguageSummary.Text = "Spanish";
     }
     async void GameLanguageChanged(object? sender, SelectionChangedEventArgs e) {
         if (!initialized || refreshingGameLanguage ||

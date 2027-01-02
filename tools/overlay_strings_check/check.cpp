@@ -98,6 +98,11 @@ struct Plan {
 };
 
 int main() try {
+    using reo::assets::allowedOnline;
+    check(allowedOnline(nullptr, nullptr) && allowedOnline("", nullptr), "Asset packs run offline");
+    check(!allowedOnline("10.0.0.2", nullptr) && !allowedOnline("10.0.0.2", ""),
+          "Asset packs never run in co-op");
+    check(allowedOnline("10.0.0.2", "es"), "A game language runs in co-op");
     const Plan plan = Plan::header(1, 5)
                           .pointer(table, "OPTIONS", "OPCIONES")
                           .pointer(table + 4, "OPTIONS", "OPCIONES")

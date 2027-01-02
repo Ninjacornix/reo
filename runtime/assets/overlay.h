@@ -8,6 +8,14 @@
 #include <string>
 
 namespace reo::assets {
+// Asset packs can change the game, so their plans only run offline. A game language changes text alone;
+// the launcher names it in REO_GAME_LANGUAGE, and only when no asset pack is enabled.
+inline bool allowedOnline(const char* host, const char* language) {
+    return !host || !*host || (language && *language);
+}
+inline void requirePlanAllowed(const char* message) {
+    require(allowedOnline(std::getenv("REO_COOP_HOST"), std::getenv("REO_GAME_LANGUAGE")), message);
+}
 using Digest = reo_native_image_identity::Digest;
 inline Digest digest(const Source& source, uint64_t offset, uint64_t size) {
     require(size <= 256ull * 1024 * 1024, "Asset hash input exceeds 256 MiB");

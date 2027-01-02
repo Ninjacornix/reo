@@ -29,6 +29,8 @@ public sealed record ImportedLanguage(string Root, int Tables, int Translated, i
 // Official translations for the US games, read once from the player's own PAL disc and kept in the
 // launcher's storage. The US game stays the one that runs.
 public static class GameLanguages {
+    // Game builds with this marker accept a language in co-op. Older ones stop at launch.
+    internal const string CoopCapability = "[GAME-LANGUAGE-1]";
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
     const int ReceiptFormat = 10; // raise it when the same disc must be extracted again
@@ -265,15 +267,12 @@ public static class GameLanguages {
 public sealed partial class Settings {
     public string GameLanguageFile1 { get; set; } = "en";
     public string GameLanguageFile2 { get; set; } = "en";
-    // The player's choice. Co-op always plays in English for now.
+    // Solo and co-op. Each player in a room can use a different one.
     public string GameLanguage(string? game = null) => ((game ?? Game.Id) == "file2"
                                                             ? GameLanguageFile2
                                                             : GameLanguageFile1) == "es"
                                                            ? "es"
                                                            : "en";
-    public string PlayedGameLanguage(string? game = null) => ResolvedCoopMode == "offline"
-                                                                 ? GameLanguage(game)
-                                                                 : "en";
     public void SetGameLanguage(string language, string? game = null) {
         if ((game ?? Game.Id) == "file2")
             GameLanguageFile2 = language;

@@ -186,8 +186,7 @@ inline void install(PS2Runtime& runtime, uint8_t* ram, bool isFile2) {
 #endif
     if (!path || !*path)
         return;
-    const char* host = std::getenv("REO_COOP_HOST");
-    require(!host || !*host, "Overlay texts require offline play");
+    reo::assets::requirePlanAllowed("Overlay texts require offline play");
     read(assets::PlanReader{std::filesystem::path(path)}, ram, isFile2);
     const Game& game = isFile2 ? file2 : file1;
     auto wrap = [&](uint32_t address, GuestFunction& original, GuestFunction hook) {

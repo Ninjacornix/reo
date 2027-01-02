@@ -925,17 +925,16 @@ internal static class GameLanguageTests {
               "Games play in English by default");
         settings.SetGameLanguage("es", "file2");
         check(settings.GameLanguage("file1") == "en" &&
-                  settings.PlayedGameLanguage("file2") == "es",
+                  settings.GameLanguage("file2") == "es",
               "Each game keeps its own language");
         foreach (string mode in new[] { "host", "join" }) {
             settings.CoopMode = mode;
-            check(settings.PlayedGameLanguage("file2") == "en" &&
-                      settings.GameLanguage("file2") == "es",
-                  "Co-op (" + mode + ") plays in English and keeps the choice");
+            check(settings.GameLanguage("file2") == "es",
+                  "Co-op (" + mode + ") plays in the chosen language");
         }
         settings = System.Text.Json.JsonSerializer.Deserialize<Settings>(
             "{\"CoopMode\":\"offline\",\"GameLanguageFile1\":\"xx\"}")!;
-        check(settings.PlayedGameLanguage("file1") == "en",
+        check(settings.GameLanguage("file1") == "en",
               "Unknown languages fall back to English");
     }
 

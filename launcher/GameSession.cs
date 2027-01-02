@@ -149,9 +149,11 @@ public sealed class GameSession {
         Directory.CreateDirectory(Logs);
         if (selectedAssetPaks.Count > 0 && !HasMarker(image, AssetPaks.Capability))
             throw new IOException("Asset packs need an updated game build. Rebuild or update the selected game.");
-        bool translated = settings.PlayedGameLanguage() != "en";
+        bool translated = settings.GameLanguage() != "en";
         if (translated && !HasMarker(image, AssetPaks.Capability))
             throw new IOException("Game languages need an updated game build. Rebuild or update the selected game.");
+        if (translated && onlineEnvironment.Count > 0 && !HasMarker(image, GameLanguages.CoopCapability))
+            throw new IOException("Spanish in co-op needs an updated game build. Rebuild or update the selected game, or set its language to English.");
         var language = translated ? await Task.Run(() => GameLanguages.Find(selectedGame.Id), cancel) : null;
         if (translated && language == null)
             throw new IOException("The imported Spanish text is missing or damaged. In Game files, set the game language to English and then to Spanish again.");
@@ -191,6 +193,8 @@ public sealed class GameSession {
         void Set(string key, string value) => start.Environment[key] = value;
         foreach (var pair in examineEnvironment) Set(pair.Key, pair.Value);
         if (assetPlan.Length != 0) Set("REO_ASSET_OVERLAY", assetPlan);
+        // Lets the plans of a language run in co-op; with asset packs they stay offline.
+        if (language != null && selectedAssetPaks.Count == 0) Set("REO_GAME_LANGUAGE", settings.GameLanguage());
         if (File.Exists(stringPlan)) Set("REO_EXECUTABLE_STRINGS", stringPlan);
         if (overlayPlan.Length != 0) Set("REO_OVERLAY_STRINGS", overlayPlan);
         Set("REO_AUDIO_LEVELS", AudioLevels.From(settings).LaunchValue);
