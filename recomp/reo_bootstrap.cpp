@@ -10,6 +10,8 @@
 #endif
 #if defined(REO_GAME_FILE2)
 #include "overrides/reo_mods_file2.h"
+#include "overrides/reo_distance_units.h"
+#include "overrides/reo_scene_subtitles_file2.h"
 #endif
 #if defined(REO_GAME_FILE1) || defined(REO_GAME_FILE2)
 #include "overrides/reo_widescreen.h"
@@ -1705,6 +1707,8 @@ int main(int argc, char* argv[]) {
         reo::rumble::install(runtime);
         reo::audio::install(runtime);
         reo::subtitles::install(runtime);
+        reo::distance_units::install(runtime);
+        reo::scene_subtitles_file2::install(runtime);
     }
 #endif
 #if defined(REO_GAME_FILE1)
