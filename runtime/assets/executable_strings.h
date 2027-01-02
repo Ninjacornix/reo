@@ -1,10 +1,16 @@
 #pragma once
 #include "overlay.h"
+#include <map>
 #include <regex>
 #include <set>
 
 namespace reo::assets {
 struct StringPatch { uint32_t address, capacity; std::vector<uint8_t> original, replacement; };
+// A table word that will point to new text, or to a new zero-terminated list of text lines.
+struct PointerPatch { uint32_t address, target; bool list; std::vector<std::vector<uint8_t>> texts; };
+// Kernel RAM on the console, so the games never use it. The runtime's own pools end at 0x70000 and the kernel
+// patches both games install end at 0x76740. Memory from 0x80000 up is not free: both games write to it.
+inline constexpr uint32_t relocatedTextBegin = 0x78000, relocatedTextEnd = 0x80000;
 inline std::set<uint32_t> stringLiteralTargets(const Source& elf, uint32_t begin, uint32_t end) {
     std::vector<uint8_t> image(elf.size); elf.read(0, image.size(), image.data());
     require(image.size() >= 52, "Truncated string ELF");
@@ -24,11 +30,73 @@ inline std::set<uint32_t> stringLiteralTargets(const Source& elf, uint32_t begin
     }
     return targets;
 }
+inline constexpr const char* stringFormats =
+    R"(%(?:\d+\$)?[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|ll|[hlLjzt])?[diuoxXfFeEgGaAcspn%])";
 inline std::vector<std::string> stringTokens(const std::string& text, const char* expression) {
     const std::regex pattern(expression);
     std::vector<std::string> result;
     for (std::sregex_iterator it(text.begin(), text.end(), pattern), end; it != end; ++it) result.push_back(it->str());
     return result;
+}
+inline std::vector<PointerPatch> readPointerPatches(PlanReader& reader, const Source& elf, const uint8_t* ram, bool file2,
+                                                    uint32_t textBegin, uint32_t textEnd) {
+    const uint32_t tableBegin = file2 ? 0x218000 : 0x235000, tableEnd = file2 ? 0x21a000 : 0x236000;
+    constexpr uint32_t maxLines = 16, maxLine = 64, maxText = 1024; // the games copy each message line to an 80-byte buffer
+    auto word = [&](uint32_t address) {
+        require(address % 4 == 0 && address >= tableBegin && address + 4 <= tableEnd, "Executable text pointer outside its tables");
+        uint8_t bytes[4]; elf.read(address - 0x100000 + 0x200, 4, bytes);
+        require(std::memcmp(ram + address, bytes, 4) == 0, "Executable text pointer differs from its executable");
+        return u32(bytes);
+    };
+    auto text = [&](uint32_t address) {
+        std::string result;
+        for (;; ++address) {
+            require(address >= textBegin && address < textEnd, "Original executable text outside its bounded data region");
+            uint8_t byte; elf.read(address - 0x100000 + 0x200, 1, &byte);
+            if (!byte) return result;
+            result.push_back(char(byte));
+        }
+    };
+    const auto count = reader.number(); require(count && count <= 4096, "Invalid executable text pointer count");
+    std::vector<PointerPatch> patches; std::set<uint32_t> seen;
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto address = reader.number(), target = reader.number(), lines = reader.number();
+        require(word(address) == target && seen.insert(address).second, "Unexpected executable text pointer");
+        require(lines <= maxLines, "Too many executable text lines");
+        PointerPatch patch{address, target, lines != 0, {}}; std::string oldText, newText;
+        if (!patch.list) oldText = text(target);
+        else for (uint32_t at = target; const uint32_t line = word(at); at += 4) oldText += text(line) + "\n";
+        for (uint32_t n = 0; n < std::max(lines, 1u); ++n) {
+            const auto size = reader.number(); require(size <= (patch.list ? maxLine : maxText), "Executable text is too long");
+            std::vector<uint8_t> bytes(size); reader.read(bytes.data(), size);
+            require(std::find(bytes.begin(), bytes.end(), 0) == bytes.end(), "Embedded NUL in executable text");
+            newText.append(bytes.begin(), bytes.end()); if (patch.list) newText += "\n";
+            patch.texts.push_back(std::move(bytes));
+        }
+        // Messages use their own one-letter codes (%s, %a, %r, %t, %l), which their translation may move to another line.
+        for (const auto* expression : {R"(<[^>\r\n]+>)", patch.list ? R"(%[A-Za-z])" : stringFormats})
+            require(stringTokens(oldText, expression) == stringTokens(newText, expression), "Executable text formatting tokens differ");
+        patches.push_back(std::move(patch));
+    }
+    return patches;
+}
+// Lays out every text once, then the line lists. Returns the bytes for relocatedTextBegin and fills the new pointer values.
+inline std::vector<uint8_t> layOutTexts(const std::vector<PointerPatch>& patches, std::vector<uint32_t>& values) {
+    std::vector<uint8_t> block; std::map<std::vector<uint8_t>, uint32_t> placed;
+    for (const auto& patch : patches)
+        for (const auto& text : patch.texts)
+            if (placed.emplace(text, relocatedTextBegin + uint32_t(block.size())).second) {
+                block.insert(block.end(), text.begin(), text.end());
+                block.resize((block.size() + 8) & ~size_t(7));
+            }
+    for (const auto& patch : patches) {
+        values.push_back(patch.list ? relocatedTextBegin + uint32_t(block.size()) : placed.at(patch.texts[0]));
+        if (!patch.list) continue;
+        for (const auto& text : patch.texts) { block.resize(block.size() + 4); put32(block.data() + block.size() - 4, placed.at(text)); }
+        block.resize(block.size() + 4);
+    }
+    require(block.size() <= relocatedTextEnd - relocatedTextBegin, "Executable texts exceed their free memory");
+    return block;
 }
 inline void applyExecutableStrings(const std::filesystem::path& elfPath, uint8_t* ram, size_t ramBytes, bool file2) {
 #ifdef _WIN32
@@ -39,7 +107,8 @@ inline void applyExecutableStrings(const std::filesystem::path& elfPath, uint8_t
     if (!path || !*path) return;
     const char* host = std::getenv("REO_COOP_HOST"); require(!host || !*host, "Executable string mods require offline play");
     PlanReader reader{std::filesystem::path(path)}; char magic[8]; reader.read(magic, 8);
-    const bool padded = std::memcmp(magic, "REOSTR2\0", 8) == 0;
+    const bool relocated = std::memcmp(magic, "REOSTR3\0", 8) == 0; // padded strings, then pointers to longer texts
+    const bool padded = relocated || std::memcmp(magic, "REOSTR2\0", 8) == 0;
     require(padded || std::memcmp(magic, "REOSTR1\0", 8) == 0, "Unsupported executable string plan");
     require(reader.number() == (file2 ? 2u : 1u), "Executable string plan targets another game");
     const auto identity = reader.hash(); Source elf(elfPath);
@@ -52,7 +121,7 @@ inline void applyExecutableStrings(const std::filesystem::path& elfPath, uint8_t
     }
     const uint32_t begin = file2 ? 0x2552d0 : 0x24fe60, end = file2 ? 0x269980 : 0x259d80;
     const auto targets = padded ? stringLiteralTargets(elf, begin, end) : std::set<uint32_t>{};
-    const auto count = reader.number(); require(count && count <= 4096 && ram && ramBytes >= end, "Invalid executable string plan bounds");
+    const auto count = reader.number(); require((count || relocated) && count <= 4096 && ram && ramBytes >= end, "Invalid executable string plan bounds");
     std::vector<StringPatch> patches; uint64_t total = 0;
     for (uint32_t i = 0; i < count; ++i) {
         const auto address = reader.number(), length = reader.number();
@@ -78,11 +147,16 @@ inline void applyExecutableStrings(const std::filesystem::path& elfPath, uint8_t
                 "Executable string padding is not untouched zero bytes");
         }
         const std::string oldText(patch.original.begin(), patch.original.end() - 1), newText(patch.replacement.begin(), patch.replacement.end());
-        for (const auto* expression : {R"(<[^>\r\n]+>)", R"(%(?:\d+\$)?[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|ll|[hlLjzt])?[diuoxXfFeEgGaAcspn%])"})
+        for (const auto* expression : {R"(<[^>\r\n]+>)", stringFormats})
             require(stringTokens(oldText, expression) == stringTokens(newText, expression), "Executable string formatting tokens differ");
         patches.push_back(std::move(patch));
     }
+    std::vector<PointerPatch> pointers;
+    if (relocated) pointers = readPointerPatches(reader, elf, ram, file2, begin, end);
     require(reader.done(), "Trailing executable string plan bytes");
+    std::vector<uint32_t> pointerValues; const auto block = layOutTexts(pointers, pointerValues);
+    require(std::all_of(ram + relocatedTextBegin, ram + relocatedTextBegin + block.size(), [](uint8_t b) { return b == 0; }),
+            "Free memory for executable texts is in use");
     std::sort(patches.begin(), patches.end(), [](const auto& a, const auto& b) { return a.address < b.address; });
     for (size_t i = 1; i < patches.size(); ++i)
         require(uint64_t(patches[i - 1].address) + patches[i - 1].capacity + 1 <= patches[i].address, "Overlapping executable string patches");
@@ -93,5 +167,9 @@ inline void applyExecutableStrings(const std::filesystem::path& elfPath, uint8_t
         std::fprintf(stderr, "%s applied address=0x%08x bytes=%zu budget=%u\n", padded ? "[EXECUTABLE-STRINGS-2]" : "[EXECUTABLE-STRINGS-1]",
                      patch.address, patch.replacement.size(), patch.capacity);
     }
+    if (!relocated) return;
+    std::memcpy(ram + relocatedTextBegin, block.data(), block.size());
+    for (size_t i = 0; i < pointers.size(); ++i) put32(ram + pointers[i].address, pointerValues[i]);
+    std::fprintf(stderr, "[EXECUTABLE-STRINGS-3] applied pointers=%zu bytes=%zu at=0x%08x\n", pointers.size(), block.size(), relocatedTextBegin);
 }
 } // namespace reo::assets

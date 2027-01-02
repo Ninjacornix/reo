@@ -99,7 +99,7 @@ public partial class MainWindow {
         RefreshGameUi();
         UpdateSaves();
     }
-    void RefreshGameUi() {
+    internal void RefreshGameUi() {
         RefreshDeveloperUi();
         RefreshGameFont();
         ExePath.Text = settings.GetExe();
