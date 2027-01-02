@@ -176,7 +176,8 @@ changed asset payloads and translation fields into ordinary replacement layers.
 Opt-in executable-string padding additionally needs `[EXECUTABLE-STRINGS-2]` and
 the updated `runtime/assets/executable_strings.h`. The runtime accepts strict v1
 plans and bounded v2 plans, rechecking zero alignment space and literal pointers
-before writes. Include a native rebuild notice for this update. Export receipt
+before writes. Include a native rebuild notice for this update. Game languages use v3 plans for
+texts that do not fit, which need `[EXECUTABLE-STRINGS-3]`; older builds get a v2 plan without them. Export receipt
 format 5 refreshes the new padding metadata without overwriting older exports.
 The old-import cleanup action is manual and affects only reviewed, unselected,
 completed imports; it must never be called automatically after setup.

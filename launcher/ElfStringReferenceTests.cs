@@ -54,6 +54,9 @@ internal static class ElfStringReferenceTests {
             ElfStringReferences.Entry Budget() => ElfStringReferences.Extract(padded, game, paddedProfile, Hash(padded)).Entries[0];
             check(Budget().MaxBytes == 5 && Budget().PaddingMaxBytes == 15 && !Budget().UsePadding,
                   game + " optional budget includes verified zero padding and reserves a terminator");
+            var spaced = (byte[])padded.Clone(); spaced[196] = 0x81; spaced[197] = 0x40; // "NEXT" and a full-width space
+            int Found(bool fullWidth) => ElfStringReferences.Extract(spaced, game, paddedProfile, Hash(spaced), default, fullWidth).Entries.Count;
+            check(Found(false) == 1 && Found(true) == 2, game + " text padded with full-width spaces can be replaced but is not exported");
             foreach (uint target in new[] { 0x0010002cu, 0x8010002cu, 0xa010002cu }) {
                 BinaryPrimitives.WriteUInt32LittleEndian(padded.AsSpan(132), target);
                 check(Budget().PaddingMaxBytes == 11, game + " padding stops before physical or KSEG literal pointer " + target);

@@ -23,7 +23,8 @@ int main(int argc, char** argv) {
         };
         bool file2 = std::string(argv[3]) == "file2"; unsigned checks = 0;
         setPlan(plan); auto memory = original; applyExecutableStrings(elf, memory.data(), memory.size(), file2);
-        const bool padded = std::memcmp(bytes.data(), "REOSTR2\0", 8) == 0;
+        const bool relocated = std::memcmp(bytes.data(), "REOSTR3\0", 8) == 0;
+        const bool padded = relocated || std::memcmp(bytes.data(), "REOSTR2\0", 8) == 0;
         const size_t fields = padded ? 16 : 12, sizeField = padded ? 60 : 56;
         size_t at = 48; auto expectedMemory = original;
         for (uint32_t n = 0; n < u32(bytes.data() + 44); ++n) {
@@ -34,6 +35,25 @@ int main(int argc, char** argv) {
             std::fill(expectedMemory.begin() + address, expectedMemory.begin() + address + capacity + 1, 0);
             std::copy(bytes.begin() + at, bytes.begin() + at + size, expectedMemory.begin() + address);
             at += size; ++checks;
+        }
+        const size_t pointersAt = at;
+        if (relocated) {
+            // Every changed pointer must reach its text, or its zero-terminated list of lines, in the free block.
+            auto number = [&] { require(at + 4 <= bytes.size(), "Invalid test pointer record"); at += 4; return u32(bytes.data() + at - 4); };
+            auto same = [&](uint32_t address) {
+                const uint32_t size = number(); require(at + size <= bytes.size(), "Invalid test pointer text");
+                require(address >= relocatedTextBegin && address + size < relocatedTextEnd, "Text outside the free block");
+                require(std::memcmp(memory.data() + address, bytes.data() + at, size) == 0 && memory[address + size] == 0, "Moved text differs"); at += size; ++checks;
+            };
+            for (uint32_t n = number(); n; --n) {
+                const uint32_t address = number(), target = number(), lines = number(), value = u32(memory.data() + address);
+                require(u32(original.data() + address) == target, "Original pointer differs"); put32(expectedMemory.data() + address, value);
+                if (!lines) { same(value); continue; }
+                for (uint32_t i = 0; i < lines; ++i) same(u32(memory.data() + value + i * 4));
+                require(u32(memory.data() + value + lines * 4) == 0, "Message list is not terminated");
+            }
+            require(at == bytes.size(), "Trailing test pointer bytes");
+            std::copy(memory.begin() + relocatedTextBegin, memory.begin() + relocatedTextEnd, expectedMemory.begin() + relocatedTextBegin);
         }
         require(memory == expectedMemory, "String plan changed bytes outside its exact patch ranges"); ++checks;
         auto rejected = [&](std::vector<uint8_t> modified, uint32_t guestMismatch = 0, const char* expected = nullptr) {
@@ -54,10 +74,19 @@ int main(int argc, char** argv) {
         const auto firstEnd = 48 + fields + length + 1 + size;
         require(firstEnd <= bytes.size(), "First test patch is truncated");
         corrupt.assign(bytes.begin(), bytes.begin() + 48 + fields + length + 1);
-        put32(corrupt.data() + 44, 1); put32(corrupt.data() + sizeField, 2); corrupt.push_back('%'); corrupt.push_back('n'); rejected(corrupt);
+        put32(corrupt.data() + 44, 1); put32(corrupt.data() + sizeField, 2); corrupt.push_back('%'); corrupt.push_back('n'); rejected(corrupt, 0, "tokens differ");
         corrupt.assign(bytes.begin(), bytes.begin() + firstEnd); put32(corrupt.data() + 44, 2);
         corrupt.insert(corrupt.end(), bytes.begin() + 48, bytes.begin() + firstEnd); rejected(corrupt);
         rejected(bytes, u32(bytes.data() + 48));
+        if (relocated) {
+            const size_t record = pointersAt + 4; const uint32_t word = u32(bytes.data() + record);
+            rejected(bytes, word, "pointer differs"); rejected(bytes, relocatedTextBegin, "in use");
+            corrupt = bytes; put32(corrupt.data() + record, 0x100008); rejected(corrupt, 0, "outside its tables");
+            corrupt = bytes; put32(corrupt.data() + record + 4, word); rejected(corrupt, 0, "Unexpected");
+            corrupt = bytes; put32(corrupt.data() + record + 8, 17); rejected(corrupt, 0, "Too many");
+            corrupt = bytes; put32(corrupt.data() + record + 12, 1025); rejected(corrupt, 0, "too long");
+            corrupt = bytes; corrupt[record + 16] = '%'; corrupt[record + 17] = 's'; rejected(corrupt, 0, "tokens differ");
+        }
         if (padded && capacity > length) {
             rejected(bytes, u32(bytes.data() + 48) + length + 1);
             corrupt = bytes; put32(corrupt.data() + 56, 65535); rejected(corrupt);

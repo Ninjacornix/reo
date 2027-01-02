@@ -238,6 +238,10 @@
                   <compat:Rc1TextBlock Text="MODS" Classes="LaunchLabel" />
                   <compat:Rc1TextBlock x:Name="PlayModsSummary" Classes="LaunchValue" />
                 </StackPanel>
+                <StackPanel x:Name="PlayLanguage" Margin="0,0,24,0" IsVisible="false">
+                  <compat:Rc1TextBlock Text="LANGUAGE" Classes="LaunchLabel" />
+                  <compat:Rc1TextBlock x:Name="PlayLanguageSummary" Classes="LaunchValue" />
+                </StackPanel>
                 <StackPanel>
                   <compat:Rc1TextBlock Text="CHEATS" Classes="LaunchLabel" />
                   <compat:Rc1TextBlock x:Name="PlayCheatsSummary" Classes="LaunchValue" />
@@ -1099,6 +1103,12 @@
                       <Button x:Name="CleanOldImportsButton" Click="CleanOldImports" Content="Clean up old imports..." HorizontalAlignment="Left" FontSize="14" Margin="0,10,0,0" />
                     </StackPanel>
                   </Expander>
+                  <compat:Rc1TextBlock Text="GAME LANGUAGE" Foreground="{StaticResource Muted}" FontSize="14" Margin="0,32,0,16" />
+                  <ComboBox x:Name="GameLanguagePicker" SelectionChanged="GameLanguageChanged" AutomationProperties.Name="Game language" SelectedValueBinding="{Binding Tag}">
+                    <ComboBoxItem Content="English" Tag="en" />
+                    <ComboBoxItem Content="Spanish" Tag="es" />
+                  </ComboBox>
+                  <compat:Rc1TextBlock x:Name="GameLanguageHint" FontSize="14" TextWrapping="Wrap" Margin="0,10,0,0" Classes="Hint" />
                   <compat:Rc1TextBlock Text="GAME BUILD" Foreground="{StaticResource Muted}" FontSize="14" Margin="0,32,0,16" />
                   <compat:Rc1TextBlock x:Name="GameFilesBuildState" FontSize="20" />
                   <TextBox x:Name="SelectedBuildPath" IsReadOnly="True" Margin="0,12,0,12" AutomationProperties.Name="Selected game build" Classes="GameFilePath CoopTextInput" />
