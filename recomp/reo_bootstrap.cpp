@@ -23,6 +23,7 @@
 #endif
 #include "gs_priv_atomic.h"
 #include "runtime/assets/executable_strings.h"
+#include "overrides/reo_overlay_strings.h"
 #if defined(__APPLE__) || defined(__linux__)
 #include "runtime/core/macos_run_control.h"
 #endif
@@ -1725,6 +1726,12 @@ int main(int argc, char* argv[]) {
         reo::subtitles::install(runtime);
     }
 #endif
+    try {
+        reo::overlay_strings::install(runtime, runtime.memory().getRDRAM(),
+                                      std::strcmp(g.serial, "SLUS-20984") == 0);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Overlay text replacements rejected: %s\n", error.what()); return 1;
+    }
 #ifdef _WIN32
     reo::ScopedTimerResolution timerPrecision;
 #endif

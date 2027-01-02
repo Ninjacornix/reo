@@ -21,7 +21,7 @@ public sealed class ExecutableTextPointer {
     public bool Message { get; set; }
     public List<string> LinesHex { get; set; } = new();
 }
-public sealed record ExecutableTexts(List<ExecutableStringReplacement> Strings, List<ExecutableTextPointer> Pointers);
+public sealed record ExecutableTexts(List<ExecutableStringReplacement> Strings, List<ExecutableTextPointer> Pointers, List<OverlayText> Overlays);
 internal static class ExecutableStrings {
     internal const string Capability = "[EXECUTABLE-STRINGS-1]";
     internal const string PaddingCapability = "[EXECUTABLE-STRINGS-2]";

@@ -8,9 +8,12 @@ namespace Outbreak.Launcher;
 public sealed record ImportedLanguage(string Root, int Tables, int Translated, int Untranslated,
                                       bool Reused, IReadOnlyList<PreparedAsset> Files,
                                       IReadOnlyList<ExecutableStringReplacement> Strings,
-                                      IReadOnlyList<ExecutableTextPointer> Pointers) {
+                                      IReadOnlyList<ExecutableTextPointer> Pointers,
+                                      IReadOnlyList<OverlayText> Overlays) {
     // Builds that cannot move texts only replace the ones that fit.
     internal ImportedLanguage WithoutPointers() => this with { Pointers = [] };
+    // Builds that cannot change the overlays keep those menus in English.
+    internal ImportedLanguage WithoutOverlays() => this with { Overlays = [] };
     // Builds without the kilometer conversion keep the US label, which matches their number.
     internal ImportedLanguage WithoutKilometers() => this with {
         Strings =
@@ -28,7 +31,7 @@ public sealed record ImportedLanguage(string Root, int Tables, int Translated, i
 public static class GameLanguages {
     const string Language = "es", Archive = "NETBIO00.DAT", FontFolder = "romdata_usa.afs/",
                  ReceiptName = "language.json";
-    const int ReceiptFormat = 9; // raise it when the same disc must be extracted again
+    const int ReceiptFormat = 10; // raise it when the same disc must be extracted again
     sealed record Edition(GameDefinition Disc, string ElfSha256, string Required,
                           string TableSuffix, string[] Fonts, CalloutTexts.Edition Callouts);
     sealed record Replacement(string Path, string File, string BaseSha256, string Sha256);
@@ -36,7 +39,7 @@ public static class GameLanguages {
                           string DiscElfSha256, int Translated, int Untranslated,
                           List<Replacement> Tables, List<Replacement> Fonts,
                           List<ExecutableStringReplacement> Strings,
-                          List<ExecutableTextPointer> Pointers);
+                          List<ExecutableTextPointer> Pointers, List<OverlayText> Overlays);
     sealed record SourceFile(string Path, byte[] Data);
     static readonly JsonSerializerOptions Json =
         new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
@@ -112,7 +115,7 @@ public static class GameLanguages {
                                              "language-" + receipt.Language);
                 })
                 .ToList(),
-            receipt.Strings, receipt.Pointers);
+            receipt.Strings, receipt.Pointers, receipt.Overlays);
 
     static ImportedLanguage? Reuse(string root, string game, Edition edition) {
         try {
@@ -133,6 +136,7 @@ public static class GameLanguages {
                 return null;
             ExecutableStrings.ValidateManifest(receipt.Strings);
             ExecutableStrings.ValidatePointers(receipt.Pointers);
+            OverlayStrings.Validate(receipt.Overlays);
             return Imported(root, receipt, true);
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or
                                             JsonException or ArgumentNullException) {
@@ -210,7 +214,7 @@ public static class GameLanguages {
                             Store(font.Key, font.Value,
                                   SpanishFont.Draw(font.Key[FontFolder.Length..], font.Value.Data)))
                 .ToList(),
-            texts.Strings, texts.Pointers);
+            texts.Strings, texts.Pointers, texts.Overlays);
         File.WriteAllText(Path.Combine(staging, ReceiptName),
                           JsonSerializer.Serialize(receipt, Json));
         return receipt;

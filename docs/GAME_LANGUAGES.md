@@ -6,8 +6,8 @@ from the player's own PAL disc and keep it in its storage folder. No game text i
 Spanish is the only language so far. It covers room text (`rNNNu.bin`), scene text (`dmNNN.bin`),
 inventory and special items, the documents of the FILE screen, the names on the map, the messages
 shown while a scene loads, the events of each scenario, the notices of unlocked extras, the File #2
-collection, part of the lines that characters say during play, and part of the prompts and menus
-stored in the executable. Everything else stays in English.
+collection, part of the lines that characters say during play, and most of the prompts and menus
+stored in the executable and in its code overlays. Everything else stays in English.
 
 Choose it in **Game files > Game language**. The first time, the launcher asks for the PAL disc
 image and reads it once; after that the image is not needed. Each game keeps its own language.
@@ -30,14 +30,16 @@ files without reading the disc.
 the receipt lists the index path in the US archive (the same paths as
 [asset packs](ASSET_PAKS.md)), the SHA-256 of the US file it replaces and its own SHA-256. It also
 holds the executable strings: address, size, SHA-256 of the US text and the Spanish bytes, and for
-moved texts the pointer, its US value and the Spanish lines. "Remove game" deletes the folder.
+moved texts the pointer, its US value and the Spanish lines. The texts of the code overlays have their
+overlay, address, US text and Spanish text. "Remove game" deletes the folder.
 
 ## Launch
 
 The files join the asset overlay plan that asset packs use, so the game build is the same. If an
 enabled asset pack replaces the same file, the pack wins. The executable strings join the string
 plan of asset packs under the same rule: a pack that replaces a line of a message keeps the whole
-message as the pack has it. In English nothing is added to either plan.
+message as the pack has it. The overlay texts have a plan of their own, `REO_OVERLAY_STRINGS`, which asset
+packs cannot change. In English nothing is added to any plan.
 
 ## Conversion
 
@@ -121,9 +123,28 @@ message as the pack has it. In English nothing is added to either plan.
   File #1 and 67 in File #2. Game builds without `[EXECUTABLE-STRINGS-3]` only get the texts that fit.
 - The US menus of File #2 leave less room than the PAL ones, so the volume labels and the button names
   of the controller screen use shorter wording.
+- The pause, options, character selection, character log, results and Collection menus of File #1, the
+  Collection menu of File #2 and the label of an empty item slot are in the code overlays (`BIN/N.DAT`).
+  The PAL text comes from the executable and the menu overlay (File #1) or from `BIN/14.DAT` (File #2), and
+  `OverlayStrings.cs` pairs the tables of both editions: 901 texts in File #1 and 28 in File #2, counting
+  the repeated ones.
+- The game loads an overlay again every time it needs it, so `reo_overlay_strings.h` changes its table
+  entries after each load. Some texts have their address in the code instead of a table; the three
+  functions that receive them (copy, format and print) get the translation. All the texts are in the
+  same free memory as the moved ones above. The build compares the loaded overlay with the US texts first, and
+  leaves it in English if something differs. Game builds without `[OVERLAY-STRINGS-1]` keep these menus
+  in English.
+- The US menus draw each title at a fixed place and color the answers by position, so a few labels use
+  shorter or padded wording. The character log of File #1 shows kilometers like the PAL edition: the US
+  factor of 0.62 is a number in the overlay and changes with its label.
+- The PAL edition does not warn that temporary data is deleted even when the player answers no. The
+  US game does delete it, so that warning is translated here.
 - These texts stay in English:
   - names, scenario titles and everything else that the PAL edition also keeps in English;
-  - hard disk messages, which the PAL discs do not have;
+  - hard disk messages and online menus and records, which the PAL discs do not have;
+  - words drawn in textures, like the main menu and the tabs;
+  - in File #1, "No key goals have been completed.", "Select LOAD GAME to continue game next time." and where
+    some purchased characters are available, which the PAL edition does not have;
   - floor numbers, which match the signs and maps drawn in the US textures;
   - statistics headings in File #2, whose `<...>` text counts as a formatting tag;
   - text the US game assembles in another way: the File #2 event log, the help of the File #2 network

@@ -146,7 +146,8 @@ internal static class SpanishStrings {
             Match(us, spanish, source.Base, source.Runs,
                   ElfStringReferences.ReadReplaceable(elf, game, cancel).Entries, source.Units);
         return new(strings, Move(us, UsBase, spanish, source.Base, source.Moved, source.Messages,
-                                 source.Warning, strings, source.Labels));
+                                 source.Warning, strings, source.Labels),
+                   OverlayStrings.Read(data, game, disc, cancel));
     }
 
     internal static List<ExecutableStringReplacement>

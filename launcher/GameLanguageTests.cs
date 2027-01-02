@@ -23,6 +23,7 @@ internal static class GameLanguageTests {
         Fonts(check);
         Strings(check);
         Pointers(check);
+        Overlays(check);
         Selection(check);
         string home =
             Path.Combine(Path.GetTempPath(), "reo-languages-" + Guid.NewGuid().ToString("N"));
@@ -458,7 +459,7 @@ internal static class GameLanguageTests {
                                             [Asset("/es/r001.afs/map001e.dat"),
                                              Asset("/es/r001.afs/dlmsg001.dat"),
                                              Asset("/es/r006.afs/pit_s006.dat")],
-                                            [], []);
+                                            [], [], []);
         check(language.WithoutLoadMessages().Files.SequenceEqual(
                   [language.Files[0], language.Files[2]]),
               "builds that cannot leave out a line keep the US loading messages");
@@ -807,8 +808,109 @@ internal static class GameLanguageTests {
             File.Delete(elf);
         }
     }
+    // Menus of the code overlays: tables, texts named by the code and a unit.
+    static void Overlays(Action<bool, string> check) {
+        const uint usBase = 0x570000, palBase = 0x52C000;
+        byte[] us = new byte[0x400], pal = new byte[0x300];
+        void Word(byte[] data, int at, uint value) =>
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at), value);
+        void Text(byte[] data, int at, byte[] text) => text.CopyTo(data, at);
+        byte[] Us(string text) => Encoding.Latin1.GetBytes(text);
+        Word(us, 0, 0x336F574D);
+        Word(us, 4, 2);
+        Word(us, 8, usBase);
+        // US: two options, a gap, a pointer to another table and a label with a button mark.
+        uint[] table = [usBase + 0x200, usBase + 0x210, 0, usBase + 0x100, usBase + 0x220];
+        for (int i = 0; i < table.Length; i++)
+            Word(us, 0x100 + 4 * i, table[i]);
+        Word(us, 0x180, 0x3F1EB852);
+        Text(us, 0x200, Us("EXIT"));
+        Text(us, 0x210, Us("KEVIN"));
+        Text(us, 0x220, Us("\u0081\u0046Back"));
+        Text(us, 0x240, Us("<c2>\u0081\u0083total score\u0081\u0084<c0>"));
+        Text(us, 0x280, Us("%4dhours%2dminutes"));
+        Text(us, 0x2A0, Us("YES"));
+        for (int i = 0; i < 5; i++)
+            Word(pal, 4 * i, i is 2 or 3 ? 0 : palBase + 0x100 + 0x20 * (uint)i);
+        string[] texts = ["SALIR", "KEVIN", "", "", " : Atr\u00E1s", "<c2><puntuaci\u00F3n><c0>",
+                          " hora(s)", " minuto(s)"];
+        for (int i = 0; i < texts.Length; i++)
+            Text(pal, 0x100 + 0x20 * i, Encoding.UTF8.GetBytes(texts[i]));
+        for (int i = 0; i < 3; i++)
+            Word(pal, 0x20 + 4 * i, palBase + 0x1A0 + 0x20 * (uint)i);
+        OverlayStrings.Label[] labels = [];
+        OverlayStrings.Edition Edition(params(string, int)[] words) =>
+            new([new("PAL.DAT", "", palBase)],
+                [new("US.DAT", 2, usBase, 0x200, [new(0x100, 0, 5)], [new(0x240, 0x20)],
+                     [new(0x280, false, words)], [new(" S\u00CD", false, 0x2A0), ..labels],
+                     [new(0x180, 0x3F1EB852, 0x3F800000)])]);
+        var edition = Edition(("hours", 0x24), ("minutes", 0x28));
+        List<OverlayText> Match(OverlayStrings.Edition source, byte[] image) =>
+            OverlayStrings.Match(source, _ => image, _ => pal);
+        string Shown(OverlayText value) =>
+            Encoding.Latin1.GetString(Convert.FromHexString(value.TextHex));
+        var menu = Match(edition, us);
+        check(menu.Count == 6 && menu[0].Address == "0x00570100" &&
+                  menu[0].Target == "0x00570200" && Shown(menu[0]) == "SALIR" &&
+                  menu[0].Kind == OverlayStrings.PointerKind,
+              "Overlay tables take the Spanish texts and skip names, gaps and other tables");
+        check(Shown(menu[1]) == "\u0081\u0046Atr\u00C0s" &&
+                  Shown(menu[2]) == "<c2>\u0081\u0083puntuaci\u00C3n\u0081\u0084<c0>",
+              "Button marks and heading signs stay as in the US menu");
+        check(Shown(menu[3]) == "%4d hora(s)%2d minuto(s)" && Shown(menu[4]) == " S\u00C9" &&
+                  menu[3].Kind == OverlayStrings.TextKind && menu[3].Address == menu[3].Target,
+              "Texts with values change only their words");
+        check(menu[5] is { Kind : OverlayStrings.WordKind, Target : "0x3F1EB852",
+                             TextHex : "0x3F800000" },
+              "The distance factor changes with its label");
+        labels = [new("FIN", true, 0x100)];
+        check(Match(Edition(("hours", 0x24), ("minutes", 0x28)), us) is var worded &&
+                  worded.Count == 6 &&
+                  Shown(worded.Single(text => text.Address == "0x00570100")) == "FIN",
+              "A label replaces the PAL text of its table entry");
+        check(Rejects(() => Match(Edition(("seconds", 0x24)), us), "different"),
+              "A US text without the expected words is refused");
+        check(Rejects(() => Match(Edition(("%4d", 0x24)), us), "codes"),
+              "Translations keep the codes of the original");
+        check(Rejects(() => Match(edition, [..us[..4], 3, ..us[5..]]), "different"),
+              "Another overlay is refused");
+        check(Rejects(() => OverlayStrings.Validate([menu[0], menu[0]])),
+              "An overlay text is listed once");
+
+        // Fourteen halfwords, a copy of the last two and another halfword, as the game packs them.
+        byte[] packed = [2, 0, ..Us("aaaaaaaaaaaaaaaaaaaaaaaaaaaa"), 2, 0x10, (byte)'b', (byte)'b',
+                         0, 0x80, 0, 8];
+        check(OverlayStrings.Unpack(packed).SequenceEqual(Us(new string('a', 32) + "bb")),
+              "Packed overlays are unpacked");
+        check(Rejects(() => OverlayStrings.Unpack(packed[..^ 4]), "damaged") &&
+                  OverlayStrings.Unpack(us) == us,
+              "Damaged overlays are refused and plain ones are read as they are");
+
+        var language = Language([]) with { Overlays = menu };
+        string folder =
+            Path.Combine(Path.GetTempPath(), "reo-overlays-" + Guid.NewGuid().ToString("N"));
+        try {
+            check(OverlayStrings.Prepare(null, "file1", folder) == "" &&
+                      OverlayStrings.Prepare(language.WithoutOverlays(), "file1", folder) == "" &&
+                      !Directory.Exists(folder),
+                  "English and older game builds get no overlay plan");
+            byte[] plan = File.ReadAllBytes(OverlayStrings.Prepare(language, "file1", folder));
+            byte[] first = [0, 0, 0, 0, 0, 1, 0x57, 0, 0, 2, 0x57, 0, 4, 0, 0, 0, ..Us("EXIT"),
+                            5, 0, 0, 0, ..Us("SALIR")];
+            byte[] last = [2, 0, 0, 0, 0x80, 1, 0x57, 0, 0x52, 0xB8, 0x1E, 0x3F, 0, 0, 0x80, 0x3F];
+            check(plan.AsSpan(0, 28).SequenceEqual(
+                      (byte[])[..Us("REOOVL1\0"), 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0x57, 0, 2, 0, 0,
+                               0, 0, 0, 0x40, 0]) &&
+                      plan[28] == 6 && plan.AsSpan(32, first.Length).SequenceEqual(first) &&
+                      plan.AsSpan(plan.Length - last.Length).SequenceEqual(last),
+                  "The overlay plan has the layout the game build reads");
+        } finally {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, true);
+        }
+    }
     static ImportedLanguage
-    Language(List<ExecutableStringReplacement> strings) => new("", 0, 0, 0, true, [], strings, []);
+    Language(List<ExecutableStringReplacement> strings) => new("", 0, 0, 0, true, [], strings, [], []);
 
     static void Selection(Action<bool, string> check) {
         var settings = new Settings { CoopMode = "offline" };
@@ -922,7 +1024,10 @@ internal static class GameLanguageTests {
                                  _ => new([new() { Address = "0x00250F30", MaxBytes = 8,
                                                    BaseSha256 = hash, BytesHex = "ce4c6f3f" }],
                                           [new() { Address = "0x002354F0", Target = "0x002506A0",
-                                                   LinesHex = ["ce5665723f"] }]));
+                                                   LinesHex = ["ce5665723f"] }],
+                                          [new() { Overlay = 2, Kind = OverlayStrings.PointerKind,
+                                                   Address = "0x005909C0", Target = "0x005909D0",
+                                                   OriginalHex = "4f4e", TextHex = "53cb" }]));
 
         var imported = Ensure(iso);
         check(!imported.Reused && imported.Translated == (game == "file1" ? 11 : 18) &&
@@ -981,6 +1086,8 @@ internal static class GameLanguageTests {
               game + " keeps the executable strings with the cache");
         check(Ensure(null).Pointers.Single() is { Message : false, LinesHex : ["ce5665723f"] },
               game + " keeps the texts that do not fit with the cache");
+        check(Ensure(null).Overlays.Single() is { Overlay : 2, TextHex : "53cb" },
+              game + " keeps the overlay texts with the cache");
 
         File.Delete(iso);
         check(Ensure(iso).Reused && Ensure(null).Reused,

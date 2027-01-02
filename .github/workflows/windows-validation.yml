@@ -72,6 +72,10 @@ jobs:
         run: |
           c++ -std=c++20 -O2 tools/load_message_check/check.cpp -o build-ninja/ci/load-message-check
           build-ninja/ci/load-message-check | tee build-ninja/ci/source-reports/load-messages.log
+      - name: Test translated overlay texts
+        run: |
+          c++ -std=c++20 -O2 -I. tools/overlay_strings_check/check.cpp -o build-ninja/ci/overlay-strings-check
+          build-ninja/ci/overlay-strings-check | tee build-ninja/ci/source-reports/overlay-strings.log
       - name: Test mod-controlled message timing
         run: python tools/message_timing_check/run.py --compiler c++
       - name: Test real UDP impairment fixture
